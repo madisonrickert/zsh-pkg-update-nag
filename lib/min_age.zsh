@@ -392,12 +392,46 @@ _zpun_min_age_emit_versions_from_npm_doc() {
 }
 
 # _zpun_version_compare <a> <b> — print -1 if a<b, 0 if a==b, 1 if a>b.
-# Pure zsh (macOS `sort` has no -V). Splits on '.', compares segments
-# numerically (zero-padding the shorter), and falls back to lexical compare
-# for non-numeric segments. Intended for stable versions; prereleases are
-# excluded before this is called. Exotic PEP 440 forms (epochs, post-
-# releases) are best-effort.
 _zpun_version_compare() {
+  emulate -L zsh
+  setopt local_options
+
+  local REPLY
+  _zpun_version_compare_reply "$1" "$2"
+  print -r -- "$REPLY"
+}
+
+# _zpun_version_compare_reply <a> <b> — same answer in $REPLY. Callers that
+# compare inside a loop use this to avoid forking a subshell per comparison.
+#
+# Pure zsh (macOS `sort` has no -V). When either version has a semver
+# prerelease (`2.0.0-rc.1`), both are ordered by semver precedence and build
+# metadata is ignored. Everything else goes through the segment compare, which
+# leaves uv local versions (`1.0.0+cu118`), PEP 440 post-releases and gem's
+# dotted prereleases as best-effort.
+_zpun_version_compare_reply() {
+  emulate -L zsh
+  setopt local_options
+
+  # A hyphen inside build metadata (`1.0.0+a-b`) is not a prerelease.
+  local a=${1%%+*} b=${2%%+*}
+  if [[ $a != *-* && $b != *-* ]]; then
+    _zpun_version_compare_segments "$1" "$2"
+    return 0
+  fi
+
+  _zpun_version_compare_segments "${a%%-*}" "${b%%-*}"
+  (( REPLY == 0 )) || return 0
+
+  # Same release: the one without a prerelease ranks higher.
+  if [[ $a != *-* ]]; then REPLY=1; return 0; fi
+  if [[ $b != *-* ]]; then REPLY=-1; return 0; fi
+  _zpun_version_compare_prerelease "${a#*-}" "${b#*-}"
+}
+
+# Dot-separated segments, compared numerically (zero-padding the shorter),
+# falling back to lexical compare for non-numeric segments. Sets $REPLY.
+_zpun_version_compare_segments() {
   emulate -L zsh
   setopt local_options
 
@@ -411,12 +445,48 @@ _zpun_version_compare() {
     av=${as[i]:-0}
     bv=${bs[i]:-0}
     if [[ $av == <-> && $bv == <-> ]]; then
-      if (( av > bv )); then print -r -- 1; return 0; fi
-      if (( av < bv )); then print -r -- -1; return 0; fi
+      if (( av > bv )); then REPLY=1; return 0; fi
+      if (( av < bv )); then REPLY=-1; return 0; fi
     else
-      if [[ $av > $bv ]]; then print -r -- 1; return 0; fi
-      if [[ $av < $bv ]]; then print -r -- -1; return 0; fi
+      if [[ $av > $bv ]]; then REPLY=1; return 0; fi
+      if [[ $av < $bv ]]; then REPLY=-1; return 0; fi
     fi
   done
-  print -r -- 0
+  REPLY=0
+}
+
+# Semver prerelease precedence (semver.org, item 11), given the parts after the
+# hyphen: `rc.1`, `dev.20261205.1`. Sets $REPLY.
+_zpun_version_compare_prerelease() {
+  emulate -L zsh
+  setopt local_options extended_glob
+  local LC_ALL=C   # identifiers order by ASCII, not by the user's locale
+
+  local a=$1 b=$2
+  local -a as bs
+  as=( ${(s:.:)a} )
+  bs=( ${(s:.:)b} )
+  local n=$(( ${#as} < ${#bs} ? ${#as} : ${#bs} ))
+  local i av bv
+  for (( i=1; i <= n; i+=1 )); do
+    av=${as[i]}
+    bv=${bs[i]}
+    if [[ $av == <-> && $bv == <-> ]]; then
+      # Longer number wins, then text order. Date-and-build identifiers can
+      # exceed 64 bits, so don't use arithmetic.
+      av=${av##0#}
+      bv=${bv##0#}
+      if (( ${#av} != ${#bv} )); then
+        REPLY=$(( ${#av} > ${#bv} ? 1 : -1 ))
+        return 0
+      fi
+    elif [[ $av == <-> ]]; then
+      REPLY=-1; return 0
+    elif [[ $bv == <-> ]]; then
+      REPLY=1; return 0
+    fi
+    if [[ $av > $bv ]]; then REPLY=1; return 0; fi
+    if [[ $av < $bv ]]; then REPLY=-1; return 0; fi
+  done
+  REPLY=$(( ${#as} > ${#bs} ? 1 : (${#as} < ${#bs} ? -1 : 0) ))
 }
