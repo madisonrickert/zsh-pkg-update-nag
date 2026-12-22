@@ -10,7 +10,7 @@
 #             installed; the newer build is only in the Update column
 #   older   — neither column is newer than Current
 #   capped-update — the ` *` marker on Update as well as Latest
-#   partial — one good row, a malformed one, then output cut off mid-row and a
+#   partial — one good row, two malformed ones, then output cut off mid-row and a
 #             non-zero exit (a registry failing partway through)
 #
 # ZPUN_FIXTURE_BUN_ADD makes `add` fail for one kind of spec:
@@ -88,6 +88,8 @@ bun outdated v1.4.4 (38afee6c8)
 | semver | 7.5.0 | 7.5.0 | 7.6.0 |
 |---------|---------|--------|--------|
 | short | 1.0.0 | 1.1.0 | 2 |
+|---------|---------|--------|--------|
+| extra | 1.0.0 | 1.1.0 | 1.2.0 | 1.3.0 |
 |---------|---------|--------|--------|
 | cli | 1.0.0 | 1.1.0 | 2
 OUT

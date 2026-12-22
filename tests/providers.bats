@@ -42,10 +42,10 @@ teardown() { teardown_env ; }
 @test "bun provider parses the outdated -g table" {
   run run_plugin_zsh "_zpun_provider_bun"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"is-number	6.0.0	7.0.0"* ]]
-  [[ "$output" == *"@scope/x	1.0.0	1.2.0"* ]]
-  [[ "$output" != *"same"* ]]
-  [[ "$output" != *"Package"* ]]
+  [[ "$output" == *"is-number	6.0.0	7.0.0"* ]] || return 1
+  [[ "$output" == *"@scope/x	1.0.0	1.2.0"* ]] || return 1
+  [[ "$output" != *"same"* ]] || return 1
+  [[ "$output" != *"Package"* ]] || return 1
 }
 
 @test "bun provider is silent when nothing is outdated" {
@@ -57,9 +57,9 @@ teardown() { teardown_env ; }
 @test "bun provider keeps bun-min-age-capped rows only when they upgrade" {
   ZPUN_FIXTURE_BUN=capped run run_plugin_zsh "_zpun_provider_bun"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"semver	7.5.0	7.6.0"* ]]
-  [[ "$output" != *"is-number"* ]]
-  [[ "$output" != *"*"* ]]
+  [[ "$output" == *"semver	7.5.0	7.6.0"* ]] || return 1
+  [[ "$output" != *"is-number"* ]] || return 1
+  [[ "$output" != *"*"* ]] || return 1
 }
 
 @test "bun provider offers Update when Latest is older than installed" {
