@@ -13,6 +13,11 @@
 #   partial — one good row, a malformed one, then output cut off mid-row and a
 #             non-zero exit (a registry failing partway through)
 #
+# ZPUN_FIXTURE_BUN_ADD makes `add` fail for one kind of spec:
+#
+#   fail-exact — `pkg@1.2.3`
+#   fail-range — `pkg@^1.2.3`
+#
 # Like the real thing, the default table switches to box-drawing characters
 # when FORCE_COLOR is on, whatever NO_COLOR says.
 
@@ -120,6 +125,12 @@ OUT
     esac
     ;;
   add)
+    case "${ZPUN_FIXTURE_BUN_ADD:-}:$*" in
+      fail-range:*@^*) exit 1 ;;
+      fail-range:*) ;;
+      fail-exact:*@^*) ;;
+      fail-exact:*) exit 1 ;;
+    esac
     echo "bun fixture installed: $*"
     exit 0
     ;;
