@@ -293,7 +293,10 @@ _zpun_min_age_versions_cache_evict() {
 
 # _zpun_min_age_resolve_target <manager> <name> <current> <latest>
 # Resolve-mode min-age: instead of hiding a too-new latest, find the newest
-# stable version that is old enough and in (current, latest].
+# eligible version that is old enough and in (current, latest]. Stable versions
+# are always eligible. Prereleases are eligible only when both <current> and
+# <latest> are prereleases, and only from one of their channels, so a stable
+# install never gains prerelease offers and a canary can't stand in for an rc.
 #   exit 0 + prints <target>  → rewrite the row's latest to <target>
 #   exit 1 (no output)        → hide the row (nothing newer qualifies)
 #   exit 2 (no output)        → fail-open (caller shows the true latest)
@@ -319,19 +322,42 @@ _zpun_min_age_resolve_target() {
 
   local now=$(date +%s)
   local threshold_seconds=$(( threshold * 86400 ))
-  local line ver epoch vstatus best=""
+  local line ver epoch vstatus best="" REPLY
+  local allow_prerelease=0 current_channel="" latest_channel=""
+  if _zpun_version_channel "$current"; then
+    current_channel=$REPLY
+    if _zpun_version_channel "$latest"; then
+      latest_channel=$REPLY
+      allow_prerelease=1
+    fi
+  fi
+
+  # Prerelease-heavy packages list thousands of rows, so nothing in this loop
+  # may fork.
   for line in "${rows[@]}"; do
     ver=${line%%$'\t'*}
     vstatus=${line##*$'\t'}
     epoch=${${line#*$'\t'}%%$'\t'*}
-    [[ $vstatus == stable ]] || continue
     [[ $epoch == <-> ]] || continue
     (( now - epoch >= threshold_seconds )) || continue
-    [[ $(_zpun_version_compare "$ver" "$current") == 1 ]] || continue       # ver > current
-    [[ $(_zpun_version_compare "$ver" "$latest") != 1 ]] || continue        # ver <= latest
-    if [[ -z $best || $(_zpun_version_compare "$ver" "$best") == 1 ]]; then
-      best=$ver
+    case $vstatus in
+      stable) ;;
+      prerelease)
+        (( allow_prerelease )) || continue
+        _zpun_version_channel "$ver" || continue
+        [[ $REPLY == "$current_channel" || $REPLY == "$latest_channel" ]] || continue
+        ;;
+      *) continue ;;
+    esac
+    _zpun_version_compare_reply "$ver" "$current"
+    (( REPLY > 0 )) || continue        # ver > current
+    _zpun_version_compare_reply "$ver" "$latest"
+    (( REPLY <= 0 )) || continue       # ver <= latest
+    if [[ -n $best ]]; then
+      _zpun_version_compare_reply "$ver" "$best"
+      (( REPLY > 0 )) || continue
     fi
+    best=$ver
   done
 
   [[ -n $best ]] || return 1
@@ -389,6 +415,27 @@ _zpun_min_age_emit_versions_from_npm_doc() {
         elif ($k | test("-")) then "prerelease"
         else "stable" end)] | @tsv
   ' 2>/dev/null | _zpun_min_age_emit_versions_from_iso_tsv
+}
+
+# _zpun_version_channel <version> — set $REPLY to a prerelease's channel label
+# and return 0; return 1 when <version> isn't a semver prerelease. The label is
+# the leading letters of the first identifier that starts with a letter:
+#   7.2.0-dev.20261205.1 → dev      19.3.0-canary-ab12cd34-20261205 → canary
+#   2.0.0-beta2          → beta     1.0.0-0 → "" (unlabelled)
+_zpun_version_channel() {
+  emulate -L zsh
+  setopt local_options
+
+  local ver=${1%%+*} part
+  REPLY=""
+  [[ $ver == *-* ]] || return 1
+  for part in ${(s:.:)${${ver#*-}//-/.}}; do
+    if [[ $part == [A-Za-z]* ]]; then
+      REPLY=${part%%[^A-Za-z]*}
+      return 0
+    fi
+  done
+  return 0
 }
 
 # _zpun_version_compare <a> <b> — print -1 if a<b, 0 if a==b, 1 if a>b.
