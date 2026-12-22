@@ -186,7 +186,7 @@ Homebrew defaults to ask-mode: `brew upgrade` prints the plan, and prompts for
 confirmation whenever that plan includes dependencies, dependents, or packages
 beyond the ones you named. Upgrades run one command per package, so left alone
 that means answering `Y` at the nag prompt and then answering Homebrew again for
-every package that pulls something else in. The other five managers are
+every package that pulls something else in. The other six managers are
 non-interactive, so brew is the only one that does this.
 
 If that's more confirmation than you want, opt out:
@@ -213,6 +213,21 @@ happens unseen. `brew upgrade --dry-run <pkg>` shows the same plan on demand.
 
 One caveat with `off`: `--yes` landed alongside ask-mode, so a Homebrew old
 enough to predate it will reject the flag. Leave the setting `on` there.
+
+## Bun prereleases
+
+If you installed a bun global from a prerelease tag such as `@next` or `@canary`, its
+`latest` tag can be older than what you have. The nag then offers the newest build in
+your installed range instead (bun's `Update` column). Upgrading runs two commands:
+
+```
+→ bun add -g typescript@7.2.0-dev.20261217.1
+→ bun add -g typescript@^7.2.0-dev.20261217.1
+```
+
+The first installs exactly the version you accepted. The second saves it as a range,
+because bun stops listing a package that is pinned to an exact prerelease. This needs a
+recent bun: 1.4.4 lists newer prereleases while `latest` is older, and 1.3.14 does not.
 
 ## Background mode
 
@@ -243,12 +258,13 @@ zsh_pkg_update_nag_min_age_brew=0      # off for brew
 Per-manager overrides (`zsh_pkg_update_nag_min_age_<manager>`) win over the global, even when set to `0`. Leave a per-manager variable unset to inherit the global.
 
 For **npm**, **pnpm**, **bun**, **uv**, and **gem**, when the latest release is younger
-than your `min_age` threshold the plugin does not hide the package. It offers the
-newest stable version that is old enough instead (prereleases, yanked, and
-unpublished versions are skipped), and the upgrade is pinned to that exact
-version. If nothing newer than what you have is old enough, the row is hidden,
-same as before. **brew** keeps the simpler behavior: a too-new latest is hidden
-until it ages past the threshold.
+than your `min_age` threshold the plugin does not hide the package. It offers the newest
+stable version that is old enough instead (prereleases, yanked, and unpublished versions
+are skipped), and the upgrade installs that exact version. If you're on an npm, pnpm, or
+bun prerelease and the latest is one too, older builds from the same channel (`dev`,
+`canary`, `rc`) also count. If nothing newer than what you have is old enough, the row
+is hidden, same as before. **brew** keeps the simpler behavior: a too-new latest is
+hidden until it ages past the threshold.
 
 One per-manager caveat: npm's `npm view` does not expose per-version deprecation,
 so a deprecated-but-still-installable npm version can occasionally be offered.
