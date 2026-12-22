@@ -77,6 +77,19 @@ teardown() { teardown_env ; }
   [ -z "$bogus" ] || { echo "non-row output leaked into collector:"; echo "$bogus"; false; }
 }
 
+@test "collect surfaces bun rows that need a version comparison" {
+  # The collector runs each provider in a bare subshell with only the config
+  # and that provider loaded, so this covers bun sourcing min_age.zsh itself.
+  # Earlier provider tests can't: the test helper loads everything up front.
+  only_bun="export zsh_pkg_update_nag_brew=off zsh_pkg_update_nag_npm=off zsh_pkg_update_nag_pnpm=off zsh_pkg_update_nag_uv=off zsh_pkg_update_nag_gem=off zsh_pkg_update_nag_cargo=off"
+  ZPUN_FIXTURE_BUN=channel run run_plugin_zsh "$only_bun; _zpun_collect_outdated"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'bun\ttypescript\t7.2.0-dev.20261205.1\t7.2.0-dev.20261217.1' ]
+  ZPUN_FIXTURE_BUN=partial run run_plugin_zsh "$only_bun; _zpun_collect_outdated"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'bun\tsemver\t7.5.0\t7.6.0' ]
+}
+
 @test "min-age threshold drops fresh updates from the aggregated output" {
   # ZPUN_FIXTURE_NPM_AGE=fresh + ZPUN_FIXTURE_CURL=fresh make every age-lookup
   # return "now"; with global threshold = ~3 years (in days), every row should

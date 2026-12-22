@@ -6,6 +6,15 @@
 #   fail    — exit non-zero with an error message on stderr
 #   capped  — bun's own minimumReleaseAge applied: Latest carries ` *`, one
 #             row capped above Current, one capped BELOW it (bun 1.4.4 quirk)
+#   channel — a prerelease global whose `latest` tag is older than what's
+#             installed; the newer build is only in the Update column
+#   older   — neither column is newer than Current
+#   capped-update — the ` *` marker on Update as well as Latest
+#   partial — one good row, a malformed one, then output cut off mid-row and a
+#             non-zero exit (a registry failing partway through)
+#
+# Like the real thing, the default table switches to box-drawing characters
+# when FORCE_COLOR is on, whatever NO_COLOR says.
 
 case "$1" in
   outdated)
@@ -32,7 +41,68 @@ Note: The * indicates that version isn't true latest due to minimum release age
 OUT
         exit 0
         ;;
+      channel)
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|--------------------------------------------------------|
+| Package | Current | Update | Latest |
+|---------|---------|--------|--------|
+| typescript | 7.2.0-dev.20261205.1 | 7.2.0-dev.20261217.1 | 7.1.2 |
+|--------------------------------------------------------|
+OUT
+        exit 0
+        ;;
+      older)
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|--------------------------------------------------------|
+| Package | Current | Update | Latest |
+|---------|---------|--------|--------|
+| typescript | 7.2.0-dev.20261205.1 | 7.2.0-dev.20261205.1 | 7.1.2 |
+|--------------------------------------------------------|
+OUT
+        exit 0
+        ;;
+      capped-update)
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|--------------------------------------------------------|
+| Package | Current | Update | Latest |
+|---------|---------|--------|--------|
+| semver | 7.5.0 | 7.6.0 * | 7.4.0 * |
+|--------------------------------------------------------|
+OUT
+        exit 0
+        ;;
+      partial)
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|--------------------------------------------------------|
+| Package | Current | Update | Latest |
+|---------|---------|--------|--------|
+| semver | 7.5.0 | 7.5.0 | 7.6.0 |
+|---------|---------|--------|--------|
+| short | 1.0.0 | 1.1.0 | 2 |
+|---------|---------|--------|--------|
+| cli | 1.0.0 | 1.1.0 | 2
+OUT
+        exit 1
+        ;;
       *)
+        case "${FORCE_COLOR:-0}" in
+          0) ;;
+          *)
+            cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+┌───────────┬─────────┬────────┬────────┐
+│ Package   │ Current │ Update │ Latest │
+├───────────┼─────────┼────────┼────────┤
+│ is-number │ 6.0.0   │ 6.0.0  │ 7.0.0  │
+└───────────┴─────────┴────────┴────────┘
+OUT
+            exit 0
+            ;;
+        esac
         cat <<'OUT'
 bun outdated v1.4.4 (38afee6c8)
 |---------------------------------------|

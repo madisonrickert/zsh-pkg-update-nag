@@ -62,6 +62,39 @@ teardown() { teardown_env ; }
   [[ "$output" != *"*"* ]]
 }
 
+@test "bun provider offers Update when Latest is older than installed" {
+  # A prerelease global: `latest` would be a downgrade, but the channel moved on.
+  ZPUN_FIXTURE_BUN=channel run run_plugin_zsh "_zpun_provider_bun"
+  [ "$status" -eq 0 ]
+  [ "$output" = "typescript	7.2.0-dev.20261205.1	7.2.0-dev.20261217.1" ]
+}
+
+@test "bun provider drops a row when neither column is newer" {
+  ZPUN_FIXTURE_BUN=older run run_plugin_zsh "_zpun_provider_bun"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "bun provider strips the min-age marker from Update" {
+  ZPUN_FIXTURE_BUN=capped-update run run_plugin_zsh "_zpun_provider_bun"
+  [ "$status" -eq 0 ]
+  [ "$output" = "semver	7.5.0	7.6.0" ]
+}
+
+@test "bun provider keeps complete rows when bun exits non-zero" {
+  ZPUN_FIXTURE_BUN=partial run run_plugin_zsh "_zpun_provider_bun"
+  [ "$status" -eq 0 ]
+  [ "$output" = "semver	7.5.0	7.6.0" ]
+}
+
+@test "bun provider parses the table when the user exports FORCE_COLOR" {
+  run run_plugin_zsh "export FORCE_COLOR=1; _zpun_provider_bun; print -r -- \"FORCE_COLOR=\$FORCE_COLOR\""
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "is-number	6.0.0	7.0.0" ]
+  [ "${lines[1]}" = "@scope/x	1.0.0	1.2.0" ]
+  [ "${lines[2]}" = "FORCE_COLOR=1" ]
+}
+
 @test "bun provider is silent when bun fails" {
   ZPUN_FIXTURE_BUN=fail run run_plugin_zsh "_zpun_provider_bun"
   [ "$status" -eq 0 ]
