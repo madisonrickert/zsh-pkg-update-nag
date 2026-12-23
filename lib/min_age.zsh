@@ -477,6 +477,21 @@ _zpun_version_compare_reply() {
   _zpun_version_compare_prerelease "${a#*-}" "${b#*-}"
 }
 
+# _zpun_filter_newer — read `name\tcurrent\tlatest` rows on stdin, keep only the
+# ones where latest is newer than current. Providers whose manager can report an
+# older latest pipe through this so the nag never offers a downgrade.
+_zpun_filter_newer() {
+  emulate -L zsh
+  setopt local_options
+
+  local name current latest REPLY
+  while IFS=$'\t' read -r name current latest; do
+    _zpun_version_compare_reply "$latest" "$current"
+    (( REPLY > 0 )) || continue
+    print -r -- "${name}"$'\t'"${current}"$'\t'"${latest}"
+  done
+}
+
 # Dot-separated segments, compared numerically (zero-padding the shorter),
 # falling back to lexical compare for non-numeric segments. Sets $REPLY.
 _zpun_version_compare_segments() {

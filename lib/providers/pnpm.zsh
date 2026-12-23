@@ -4,6 +4,14 @@
 # package name with `current` / `latest` / `wanted` fields. Like npm, pnpm
 # exits non-zero when anything is outdated, so we ignore the status and parse
 # whatever JSON came out. The empty-result case is `{}`.
+#
+# pnpm 8 to 12 already omit packages whose latest is older than what's
+# installed. We check anyway, so a change there can't turn into a downgrade.
+
+# Captured at source time: the provider runs in a `zsh -c` subshell where
+# $_ZPUN_DIR isn't set, and min_age.zsh (for _zpun_filter_newer) is only sourced
+# on demand.
+typeset -g _ZPUN_PNPM_LIB_DIR="${${(%):-%x}:A:h:h}"
 
 _zpun_provider_pnpm() {
   emulate -L zsh
@@ -16,6 +24,9 @@ _zpun_provider_pnpm() {
   # Exit non-zero is normal here; ignore status and parse whatever came out.
   [[ -n $raw ]] || return 0
 
+  (( $+functions[_zpun_filter_newer] )) \
+    || source "$_ZPUN_PNPM_LIB_DIR/min_age.zsh"
+
   print -r -- "$raw" | jq -r '
     if type == "object" then
       to_entries[] |
@@ -24,7 +35,7 @@ _zpun_provider_pnpm() {
     else
       empty
     end
-  ' 2>/dev/null | _zpun_filter_by_allowlist pnpm
+  ' 2>/dev/null | _zpun_filter_newer | _zpun_filter_by_allowlist pnpm
 }
 
 # _zpun_min_age_lookup_pnpm <name> <version> — npm registry's JSON metadata

@@ -80,6 +80,19 @@ case "$1" in
         echo "npm fixture: simulated failure" >&2
         exit 2
         ;;
+      older)
+        # `latest` can be older than what's installed: npm's min-release-age
+        # holds it back, or the global is a prerelease. MISSING is what npm
+        # prints when it can't read the installed version.
+        cat <<'OUT'
+/tmp/npm-prefix/lib/node_modules/typescript:typescript@7.0.2:typescript@7.1.2:typescript@7.0.2:global
+/tmp/npm-prefix/lib/node_modules/next-tool:next-tool@7.0.2:next-tool@7.2.0-dev.20261205.1:next-tool@7.0.2:global
+/tmp/npm-prefix/lib/node_modules/rc-tool:rc-tool@2.0.0:rc-tool@2.0.0-rc.1:rc-tool@2.0.0:global
+/tmp/npm-prefix/lib/node_modules/gone:gone@1.0.0:MISSING:gone@1.0.0:global
+/tmp/npm-prefix/lib/node_modules/is-number:is-number@7.0.0:is-number@6.0.0:is-number@7.0.0:global
+OUT
+        exit 1
+        ;;
       *)
         # npm outdated exits 1 when anything is outdated — that's real behavior.
         cat <<'OUT'

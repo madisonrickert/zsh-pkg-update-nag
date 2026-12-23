@@ -39,6 +39,30 @@ teardown() { teardown_env ; }
   [ -z "$output" ]
 }
 
+@test "npm provider never offers a version older than the installed one" {
+  ZPUN_FIXTURE_NPM=older run run_plugin_zsh "_zpun_provider_npm"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'rc-tool\t2.0.0-rc.1\t2.0.0\nis-number\t6.0.0\t7.0.0' ]
+}
+
+@test "npm provider applies the allowlist to the rows that are upgrades" {
+  ZPUN_FIXTURE_NPM=older run run_plugin_zsh "zsh_pkg_update_nag_npm=(typescript is-number); _zpun_provider_npm"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'is-number\t6.0.0\t7.0.0' ]
+}
+
+@test "pnpm provider never offers a version older than the installed one" {
+  ZPUN_FIXTURE_PNPM=older run run_plugin_zsh "_zpun_provider_pnpm"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'rc-tool\t2.0.0-rc.1\t2.0.0\nis-number\t6.0.0\t7.0.0' ]
+}
+
+@test "pnpm provider applies the allowlist to the rows that are upgrades" {
+  ZPUN_FIXTURE_PNPM=older run run_plugin_zsh "zsh_pkg_update_nag_pnpm=(typescript is-number); _zpun_provider_pnpm"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'is-number\t6.0.0\t7.0.0' ]
+}
+
 @test "bun provider parses the outdated -g table" {
   run run_plugin_zsh "_zpun_provider_bun"
   [ "$status" -eq 0 ]
