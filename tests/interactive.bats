@@ -250,7 +250,8 @@ fi" \
   run run_plugin_tty "$_STUBS
 _zpun_collect_outdated() {
   print -r -- started >> \$TMP_DIR/scans
-  while [[ ! -e \$TMP_DIR/go ]]; do sleep 0.05; done
+  integer n=0
+  while [[ ! -e \$TMP_DIR/go ]] && (( n++ < 200 )); do sleep 0.05; done
   print -r -- \$'brew\tgh\t1\t2'
 }
 _zpun_dispatch" \
@@ -295,7 +296,8 @@ _dispatch_ready" \
 @test "session start: results landing after the first prompt get the notice" {
   run run_plugin_tty "$_STUBS
 _zpun_collect_outdated() {
-  while [[ ! -e \$TMP_DIR/go ]]; do sleep 0.05; done
+  integer n=0
+  while [[ ! -e \$TMP_DIR/go ]] && (( n++ < 200 )); do sleep 0.05; done
   print -r -- \$'brew\tgh\t1\t2'
 }
 _zpun_dispatch

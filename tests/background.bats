@@ -117,19 +117,25 @@ _DEAD_PID='
 # has finished exiting.
 # ---------------------------------------------------------------------------
 
-# _WAIT_WORKER — zsh snippet: wait (up to 5 s) for the scan launched last to exit.
+# _WAIT_WORKER — zsh snippet: wait (up to 5 s) for the scan launched last to
+# exit, and fail the test if it doesn't: what it leaves behind isn't settled.
 _WAIT_WORKER='
   integer _w=0
-  while kill -0 $! 2>/dev/null && (( _w++ < 50 )); do sleep 0.1; done
+  while kill -0 $! 2>/dev/null; do
+    (( _w++ < 50 )) || { echo WORKER_STILL_RUNNING; exit 1 }
+    sleep 0.1
+  done
 '
 
 @test "background scan: a consumed result does not come back as err" {
   run run_plugin_zsh "
     _zpun_should_run() { return 0 }
     local dir=\$(_zpun_state_dir)
-    # Runs right after the result is published: hold the worker there.
+    # Runs right after the result is published: hold the worker there, though
+    # not forever: it has this test's output open, so bats would wait for it.
     _zpun_rate_limit_stamp() {
-      while [[ ! -e \$dir/go ]]; do sleep 0.05; done
+      integer n=0
+      while [[ ! -e \$dir/go ]] && (( n++ < 200 )); do sleep 0.05; done
     }
     _zpun_main_deferred
     ${_WAIT_PENDING}
@@ -585,7 +591,10 @@ _WAIT_WORKER='
   run run_plugin_zsh "
     _zpun_should_run() { return 0 }
     local scan=\$(_zpun_state_dir)/scan.\$\$
-    _zpun_collect_outdated() { while [[ ! -e \$scan.go ]]; do sleep 0.05; done }
+    _zpun_collect_outdated() {
+      integer n=0
+      while [[ ! -e \$scan.go ]] && (( n++ < 200 )); do sleep 0.05; done
+    }
     _zpun_main_deferred
     [[ \$(<\$scan) == \$! ]] && echo NAMES_WORKER
     touch \$scan.go

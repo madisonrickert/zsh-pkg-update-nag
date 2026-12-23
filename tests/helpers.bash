@@ -71,8 +71,8 @@ run_plugin_zsh() {
 # code paths execute for real. The script's output is printed with CRs
 # stripped. A helper `tty_flag <flag>` (prints on/off from `stty -a`) is
 # predefined. With [typeahead answer]: once the script prints READY, type
-# <typeahead>, then after 1.5 s type <answer> (pair with a `sleep 1` after
-# READY so the typeahead is queued before the code under test reads).
+# <typeahead>, and once it prints DRAINED, type <answer>. Each wait gives up
+# after 10 s, printing TIMEOUT:<what it waited for> and returning 1.
 run_plugin_pty() {
   cat > "$TMP_DIR/pty.zsh" <<EOF
 source '$ZPUN_PLUGIN_ROOT/zsh-pkg-update-nag.plugin.zsh'
@@ -85,19 +85,31 @@ $1
 print -r -- PTY_DONE
 EOF
   run_plugin_zsh "
-    zmodload zsh/zpty
-    zpty _t 'zsh -f $TMP_DIR/pty.zsh'
-    local out= line
+    zmodload zsh/zpty zsh/zselect zsh/datetime
+    zpty -b _t 'zsh -f $TMP_DIR/pty.zsh'
+    local out= chunk=
+    _await() {
+      float deadline=\$(( EPOCHREALTIME + 10 ))
+      until [[ \$out == *\$1* ]]; do
+        if zpty -r -t _t chunk 2>/dev/null; then
+          out+=\$chunk
+        elif (( EPOCHREALTIME > deadline )); then
+          print -r -- \"\$out\"
+          print -r -- \"TIMEOUT:\$1\"
+          zpty -d _t
+          exit 1
+        else
+          zselect -t 5
+        fi
+      done
+    }
     if [[ -n '${2:-}' ]]; then
-      zpty -r _t line '*READY*'
+      _await READY
       zpty -w -n _t '${2:-}'
-      sleep 1.5
+      _await DRAINED
       zpty -w -n _t '${3:-}'
     fi
-    while zpty -r _t line; do
-      out+=\$line
-      [[ \$line == *PTY_DONE* ]] && break
-    done
+    _await PTY_DONE
     zpty -d _t
     print -r -- \"\${out//\$'\\r'/}\"
   "

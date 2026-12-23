@@ -256,8 +256,12 @@ teardown() { teardown_env ; }
   run run_plugin_pty '
     stty echo icanon
     _zpun_input_capture_begin
+    functions -c _zpun_input_capture_drain _real_drain
+    _zpun_input_capture_drain() { _real_drain; print -r -- DRAINED }
     print -r -- READY
-    sleep 1      # "abc" is typed here, queued while captured
+    zmodload zsh/zselect
+    zselect -t 1000 -r 0   # until "abc" is typed, queued while captured
+    sleep 0.2
     _zpun_ui_read_choice "P?" yn y 2>/dev/null
     print -r -- "choice=[$REPLY] buffer=[$_ZPUN_INPUT_BUFFER]"
   ' abc y
