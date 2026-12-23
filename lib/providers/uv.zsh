@@ -18,13 +18,15 @@ _zpun_provider_uv() {
   raw=$(uv tool list --outdated 2>/dev/null) || return 0
   [[ -n $raw ]] || return 0
 
-  # Typical output lines look like:
+  # One line per tool, followed by its "- executable" lines. The brackets
+  # depend on the uv version (0.14 prints the second form):
   #   ruff v0.6.0 (latest: v0.6.4)
+  #   ruff v0.6.0 [latest: 0.6.4]
   local line name current latest
   while IFS= read -r line; do
     [[ -n $line ]] || continue
     line=${line## }
-    if [[ $line =~ '^([A-Za-z0-9_.-]+)[[:space:]]+v?([^[:space:]]+)[[:space:]]+\(latest:[[:space:]]*v?([^)]+)\)' ]]; then
+    if [[ $line =~ '^([A-Za-z0-9_.-]+)[[:space:]]+v?([^[:space:]]+)[[:space:]]+[[(]latest:[[:space:]]*v?([^])]+)[])]' ]]; then
       name=${match[1]}
       current=${match[2]}
       latest=${match[3]}

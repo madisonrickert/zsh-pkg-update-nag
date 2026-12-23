@@ -137,6 +137,13 @@ teardown() { teardown_env ; }
   [[ "$output" == *"ruff	0.6.0	0.6.4"* ]] || return 1
 }
 
+@test "uv provider parses uv 0.14's '[latest: X]' lines" {
+  run run_plugin_zsh "_zpun_provider_uv"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[1]}" = "ansible	14.3.1	15.1.0" ]
+}
+
 @test "gem provider parses 'pkg (current < latest)' lines" {
   run run_plugin_zsh "zsh_pkg_update_nag_gem=all; _zpun_provider_gem"
   [ "$status" -eq 0 ]

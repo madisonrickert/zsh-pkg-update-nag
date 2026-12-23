@@ -11,8 +11,13 @@ case "$1 $2" in
       empty) exit 0 ;;
       fail) exit 2 ;;
       *)
-        # --outdated form
+        # Older releases print "(latest: v…)"; uv 0.14 prints "[latest: …]"
+        # with no v. Executables follow each tool.
         echo "ruff v0.6.0 (latest: v0.6.4)"
+        echo "- ruff"
+        echo "ansible v14.3.1 [latest: 15.1.0]"
+        echo "- ansible"
+        echo "- ansible-doc"
         exit 0
         ;;
     esac
