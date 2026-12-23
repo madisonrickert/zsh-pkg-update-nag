@@ -90,6 +90,18 @@ teardown() { teardown_env ; }
   [ "$output" = $'bun\tsemver\t7.5.0\t7.6.0' ]
 }
 
+@test "a repeat scan from the version cache matches the first" {
+  # typescript 5.5.0 is too new, so 5.4.5 is offered in its place.
+  only_npm="export zsh_pkg_update_nag_brew=off zsh_pkg_update_nag_pnpm=off zsh_pkg_update_nag_bun=off zsh_pkg_update_nag_uv=off zsh_pkg_update_nag_gem=off zsh_pkg_update_nag_cargo=off"
+  scan="$only_npm; zsh_pkg_update_nag_min_age=7; _zpun_collect_outdated"
+  run run_plugin_zsh "$scan"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'npm\ttypescript\t5.4.0\t5.4.5' ]
+  ZPUN_FIXTURE_NPM_VERSIONS=fail run run_plugin_zsh "$scan"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'npm\ttypescript\t5.4.0\t5.4.5' ]
+}
+
 @test "min-age threshold drops fresh updates from the aggregated output" {
   # ZPUN_FIXTURE_NPM_AGE=fresh + ZPUN_FIXTURE_CURL=fresh make every age-lookup
   # return "now"; with global threshold = ~3 years (in days), every row should

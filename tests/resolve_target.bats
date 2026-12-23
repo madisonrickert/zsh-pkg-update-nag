@@ -106,6 +106,23 @@ _zpun_min_age_versions_demo() {
   [ "$output" = "14.1.0" ]
 }
 
+@test "resolve_target: a cached list gives the same answer as the first call" {
+  # Removing the hook means only the cache can answer the second call.
+  run run_plugin_zsh "
+    zsh_pkg_update_nag_min_age_demo=7
+    _zpun_min_age_versions_demo() {
+      print -r -- \$'1.0.0\t1000000000\tstable'
+      print -r -- \$'1.1.0\t1000000000\tstable'
+      print -r -- \$'1.2.0\t9999999999\tstable'
+    }
+    _zpun_min_age_resolve_target demo pkg 1.0.0 1.2.0
+    unfunction _zpun_min_age_versions_demo
+    _zpun_min_age_resolve_target demo pkg 1.0.0 1.2.0
+  "
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1.1.0\n1.1.0' ]
+}
+
 # resolve <current> <latest> <row>... — resolve against a fake version list.
 # Each row is `version:old|new:status`; min-age is 7 days.
 resolve() {

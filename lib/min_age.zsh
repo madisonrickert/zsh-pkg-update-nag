@@ -252,7 +252,8 @@ _zpun_min_age_versions_cache_get() {
   (( now - fetched_at < ttl )) || return 1
 
   (( ${#lines} >= 2 )) || return 0
-  print -rl -- "${lines[2,-1]}"
+  # (@) keeps the rows separate: a quoted slice joins them into one line.
+  print -rl -- "${(@)lines[2,-1]}"
   return 0
 }
 
