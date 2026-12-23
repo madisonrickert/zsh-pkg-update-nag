@@ -56,8 +56,8 @@ _DEAD_PID='
     cat \$(_zpun_pending_path)
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'brew\tgh\t2.60.0\t2.62.0'* ]]
-  [[ "$output" == *$'npm\tpnpm\t9.0.0\t9.5.1'* ]]
+  [[ "$output" == *$'brew\tgh\t2.60.0\t2.62.0'* ]] || return 1
+  [[ "$output" == *$'npm\tpnpm\t9.0.0\t9.5.1'* ]] || return 1
 }
 
 # Regression: if the mv that finalizes the pending file fails silently (e.g.
@@ -93,7 +93,7 @@ _DEAD_PID='
       _zpun_rate_limit_is_due && echo DUE || echo NOT_DUE
     "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"NOT_DUE"* ]]
+  [[ "$output" == *"NOT_DUE"* ]] || return 1
 }
 
 @test "background scan releases the lock on completion" {
@@ -108,7 +108,7 @@ _DEAD_PID='
       _zpun_rate_limit_acquire_lock && echo LOCK_FREE || echo LOCK_HELD
     "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"LOCK_FREE"* ]]
+  [[ "$output" == *"LOCK_FREE"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -187,7 +187,7 @@ _WAIT_WORKER='
     print -r -- \${precmd_functions[(r)_zpun_precmd_nag]:-absent}
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"_zpun_precmd_nag"* ]]
+  [[ "$output" == *"_zpun_precmd_nag"* ]] || return 1
 }
 
 @test "_zpun_main_deferred does not launch a new scan when leftovers exist and not due" {
@@ -203,7 +203,7 @@ _WAIT_WORKER='
     _zpun_rate_limit_acquire_lock && echo LOCK_FREE || echo LOCK_HELD
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"LOCK_FREE"* ]]
+  [[ "$output" == *"LOCK_FREE"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -218,7 +218,7 @@ _WAIT_WORKER='
     (( \${precmd_functions[(I)_zpun_precmd_nag]} )) && echo STILL_REGISTERED || echo REMOVED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"STILL_REGISTERED"* ]]
+  [[ "$output" == *"STILL_REGISTERED"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag deregisters when no scan is in flight (leftover-only)" {
@@ -229,7 +229,7 @@ _WAIT_WORKER='
     (( \${precmd_functions[(I)_zpun_precmd_nag]} )) && echo STILL_REGISTERED || echo REMOVED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"REMOVED"* ]]
+  [[ "$output" == *"REMOVED"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag prints checking notice on first call when scan is in flight" {
@@ -240,7 +240,7 @@ _WAIT_WORKER='
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"checking for package updates"* ]]
+  [[ "$output" == *"checking for package updates"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag prints no checking notice when no scan is in flight" {
@@ -250,7 +250,7 @@ _WAIT_WORKER='
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
-  [[ "$output" != *"checking for package updates"* ]]
+  [[ "$output" != *"checking for package updates"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag clears the announced flag so subsequent calls are silent" {
@@ -261,7 +261,7 @@ _WAIT_WORKER='
     (( \${+_ZPUN_PRECMD_ANNOUNCED} )) && echo FLAG_SET || echo FLAG_CLEARED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"FLAG_CLEARED"* ]]
+  [[ "$output" == *"FLAG_CLEARED"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -277,7 +277,7 @@ _WAIT_WORKER='
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"All packages up to date"* ]]
+  [[ "$output" == *"All packages up to date"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag removes itself from precmd_functions for ok sentinel" {
@@ -290,7 +290,7 @@ _WAIT_WORKER='
     (( \${precmd_functions[(I)_zpun_precmd_nag]} == 0 )) && echo REMOVED || echo STILL_REGISTERED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"REMOVED"* ]]
+  [[ "$output" == *"REMOVED"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag removes the pending file after consuming it" {
@@ -302,7 +302,7 @@ _WAIT_WORKER='
     [[ -e \$pending ]] && echo FILE_EXISTS || echo FILE_GONE
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"FILE_GONE"* ]]
+  [[ "$output" == *"FILE_GONE"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -331,7 +331,7 @@ _WAIT_WORKER='
     (( \${precmd_functions[(I)_zpun_precmd_nag]} == 0 )) && echo REMOVED || echo STILL_REGISTERED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"REMOVED"* ]]
+  [[ "$output" == *"REMOVED"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -347,8 +347,8 @@ _WAIT_WORKER='
     _zpun_precmd_nag <<< 'n'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"1 update available"* ]]
-  [[ "$output" == *"gh"* ]]
+  [[ "$output" == *"1 update available"* ]] || return 1
+  [[ "$output" == *"gh"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag removes itself after showing update prompt" {
@@ -362,7 +362,7 @@ _WAIT_WORKER='
     (( \${precmd_functions[(I)_zpun_precmd_nag]} == 0 )) && echo REMOVED || echo STILL_REGISTERED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"REMOVED"* ]]
+  [[ "$output" == *"REMOVED"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -380,7 +380,7 @@ _WAIT_WORKER='
     unset POWERLEVEL9K_INSTANT_PROMPT
     _zpun_p10k_instant_prompt_active && echo ACTIVE || echo INACTIVE
   "
-  [[ "$output" == *"INACTIVE"* ]]
+  [[ "$output" == *"INACTIVE"* ]] || return 1
 }
 
 @test "_zpun_p10k_instant_prompt_active is false when var=off" {
@@ -388,7 +388,7 @@ _WAIT_WORKER='
     POWERLEVEL9K_INSTANT_PROMPT=off
     _zpun_p10k_instant_prompt_active && echo ACTIVE || echo INACTIVE
   "
-  [[ "$output" == *"INACTIVE"* ]]
+  [[ "$output" == *"INACTIVE"* ]] || return 1
 }
 
 @test "_zpun_p10k_instant_prompt_active is true for quiet" {
@@ -396,7 +396,7 @@ _WAIT_WORKER='
     POWERLEVEL9K_INSTANT_PROMPT=quiet
     _zpun_p10k_instant_prompt_active && echo ACTIVE || echo INACTIVE
   "
-  [[ "$output" == *"ACTIVE"* ]]
+  [[ "$output" == *"ACTIVE"* ]] || return 1
 }
 
 @test "_zpun_p10k_instant_prompt_active is true for verbose" {
@@ -404,7 +404,7 @@ _WAIT_WORKER='
     POWERLEVEL9K_INSTANT_PROMPT=verbose
     _zpun_p10k_instant_prompt_active && echo ACTIVE || echo INACTIVE
   "
-  [[ "$output" == *"ACTIVE"* ]]
+  [[ "$output" == *"ACTIVE"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag suppresses checking notice under p10k instant-prompt" {
@@ -415,7 +415,7 @@ _WAIT_WORKER='
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
-  [[ "$output" != *"checking for package updates"* ]]
+  [[ "$output" != *"checking for package updates"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag prints checking notice when POWERLEVEL9K_INSTANT_PROMPT=off" {
@@ -427,7 +427,7 @@ _WAIT_WORKER='
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"checking for package updates"* ]]
+  [[ "$output" == *"checking for package updates"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag mid-session arrival: notice, never the interactive prompt" {
@@ -441,9 +441,9 @@ _WAIT_WORKER='
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ollama"* ]]
-  [[ "$output" == *"to upgrade"* ]]
-  [[ "$output" != *"Update all"* ]]
+  [[ "$output" == *"ollama"* ]] || return 1
+  [[ "$output" == *"to upgrade"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
 }
 
 @test "_zpun_ui_read_choice: EOF (closed stdin) declines instead of defaulting" {
@@ -452,7 +452,7 @@ _WAIT_WORKER='
     print -r -- \"[\$REPLY]\"
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[n]"* ]]
+  [[ "$output" == *"[n]"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag defers first call under p10k when pending exists" {
@@ -469,9 +469,9 @@ _WAIT_WORKER='
     (( \${precmd_functions[(I)_zpun_precmd_nag]} )) && echo HOOK_KEPT || echo HOOK_REMOVED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" != *"All packages up to date"* ]]
-  [[ "$output" == *"PENDING_KEPT"* ]]
-  [[ "$output" == *"HOOK_KEPT"* ]]
+  [[ "$output" != *"All packages up to date"* ]] || return 1
+  [[ "$output" == *"PENDING_KEPT"* ]] || return 1
+  [[ "$output" == *"HOOK_KEPT"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag processes pending on second call after p10k defer" {
@@ -489,9 +489,9 @@ _WAIT_WORKER='
     (( \${precmd_functions[(I)_zpun_precmd_nag]} )) && echo HOOK_KEPT || echo HOOK_REMOVED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"All packages up to date"* ]]
-  [[ "$output" == *"PENDING_GONE"* ]]
-  [[ "$output" == *"HOOK_REMOVED"* ]]
+  [[ "$output" == *"All packages up to date"* ]] || return 1
+  [[ "$output" == *"PENDING_GONE"* ]] || return 1
+  [[ "$output" == *"HOOK_REMOVED"* ]] || return 1
 }
 
 @test "_zpun_precmd_nag does not defer when POWERLEVEL9K_INSTANT_PROMPT=off" {
@@ -505,7 +505,7 @@ _WAIT_WORKER='
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"All packages up to date"* ]]
+  [[ "$output" == *"All packages up to date"* ]] || return 1
 }
 
 @test "_zpun_main_deferred sets ANNOUNCED on the leftover branch" {
@@ -520,7 +520,7 @@ _WAIT_WORKER='
     (( \${+_ZPUN_PRECMD_ANNOUNCED} )) && echo ANNOUNCED_SET || echo ANNOUNCED_UNSET
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ANNOUNCED_SET"* ]]
+  [[ "$output" == *"ANNOUNCED_SET"* ]] || return 1
 }
 
 # A pending.$$ present at startup is not this shell's own fresh scan: it was
@@ -657,8 +657,8 @@ _WAIT_WORKER='
     kill \$live
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"leftovers=0"* ]]
-  [[ "$output" == *"FILE_KEPT"* ]]
+  [[ "$output" == *"leftovers=0"* ]] || return 1
+  [[ "$output" == *"FILE_KEPT"* ]] || return 1
 }
 
 @test "leftovers: a dead shell's hour-old pending file is deleted, not adopted" {
@@ -675,8 +675,8 @@ _WAIT_WORKER='
     [[ -e \$dir/pending.\$dead_pid ]] && echo FILE_KEPT || echo FILE_GONE
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"leftovers=0"* ]]
-  [[ "$output" == *"FILE_GONE"* ]]
+  [[ "$output" == *"leftovers=0"* ]] || return 1
+  [[ "$output" == *"FILE_GONE"* ]] || return 1
 }
 
 @test "leftovers: 90 minutes old is deleted, not adopted" {
@@ -735,11 +735,11 @@ _WAIT_WORKER='
     (( \${precmd_functions[(I)_zpun_precmd_nag]} )) && echo HOOK_KEPT || echo HOOK_REMOVED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"gh"* ]]
-  [[ "$output" == *"to upgrade"* ]]
-  [[ "$output" != *"Update all"* ]]
-  [[ "$output" == *"FILE_GONE"* ]]
-  [[ "$output" == *"HOOK_REMOVED"* ]]
+  [[ "$output" == *"gh"* ]] || return 1
+  [[ "$output" == *"to upgrade"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
+  [[ "$output" == *"FILE_GONE"* ]] || return 1
+  [[ "$output" == *"HOOK_REMOVED"* ]] || return 1
 }
 
 @test "leftovers: survive the p10k deferral and are delivered on the second call" {
@@ -761,10 +761,10 @@ _WAIT_WORKER='
   "
   [ "$status" -eq 0 ]
   # Nothing before the deferral; the notice after it.
-  [[ "${output%%--- second precmd*}" != *"gh"* ]]
-  [[ "${output#*--- second precmd}" == *"gh"* ]]
-  [[ "$output" == *"FILE_GONE"* ]]
-  [[ "$output" == *"HOOK_REMOVED"* ]]
+  [[ "${output%%--- second precmd*}" != *"gh"* ]] || return 1
+  [[ "${output#*--- second precmd}" == *"gh"* ]] || return 1
+  [[ "$output" == *"FILE_GONE"* ]] || return 1
+  [[ "$output" == *"HOOK_REMOVED"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -785,7 +785,7 @@ _WAIT_WORKER='
     _zpun_precmd_nag <<< 'n'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Update all"* ]]
+  [[ "$output" == *"Update all"* ]] || return 1
 }
 
 @test "p10k: deferred call after a command ran is a non-blocking notice" {
@@ -805,9 +805,9 @@ _WAIT_WORKER='
   "
   [ "$status" -eq 0 ]
   [[ "$output" == *"preexec=[]"* ]] || return 1
-  [[ "$output" == *"gh"* ]]
-  [[ "$output" == *"to upgrade"* ]]
-  [[ "$output" != *"Update all"* ]]
+  [[ "$output" == *"gh"* ]] || return 1
+  [[ "$output" == *"to upgrade"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -839,9 +839,9 @@ _WAIT_WORKER='
     _zpun_rate_limit_acquire_lock && echo LOCK_FREE || echo LOCK_HELD
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"err"* ]]
-  [[ "$output" == *"SCAN_EXITED"* ]]
-  [[ "$output" == *"LOCK_FREE"* ]]
+  [[ "$output" == *"err"* ]] || return 1
+  [[ "$output" == *"SCAN_EXITED"* ]] || return 1
+  [[ "$output" == *"LOCK_FREE"* ]] || return 1
 }
 
 @test "background scan outlives its terminal: HUP is ignored" {
@@ -881,8 +881,8 @@ _WAIT_WORKER='
     _zpun_dispatch
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"CALLED_DEFERRED"* ]]
-  [[ "$output" != *"CALLED_MAIN"* ]]
+  [[ "$output" == *"CALLED_DEFERRED"* ]] || return 1
+  [[ "$output" != *"CALLED_MAIN"* ]] || return 1
 }
 
 @test "_zpun_dispatch picks _zpun_main_deferred when BACKGROUND=1" {
@@ -892,8 +892,8 @@ _WAIT_WORKER='
     ZSH_PKG_UPDATE_NAG_BACKGROUND=1 _zpun_dispatch
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"CALLED_DEFERRED"* ]]
-  [[ "$output" != *"CALLED_MAIN"* ]]
+  [[ "$output" == *"CALLED_DEFERRED"* ]] || return 1
+  [[ "$output" != *"CALLED_MAIN"* ]] || return 1
 }
 
 @test "_zpun_dispatch picks _zpun_main when BACKGROUND=0" {
@@ -903,8 +903,8 @@ _WAIT_WORKER='
     ZSH_PKG_UPDATE_NAG_BACKGROUND=0 _zpun_dispatch
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"CALLED_MAIN"* ]]
-  [[ "$output" != *"CALLED_DEFERRED"* ]]
+  [[ "$output" == *"CALLED_MAIN"* ]] || return 1
+  [[ "$output" != *"CALLED_DEFERRED"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -915,7 +915,7 @@ _WAIT_WORKER='
 @test "_zpun_has_typed_input returns 1 when stdin isn't a TTY" {
   run run_plugin_zsh "_zpun_has_typed_input && echo HAS || echo CLEAR"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"CLEAR"* ]]
+  [[ "$output" == *"CLEAR"* ]] || return 1
 }
 
 @test "prompt_and_upgrade auto-skips with 'n' when user has typed input" {
@@ -927,15 +927,15 @@ _WAIT_WORKER='
   "
   [ "$status" -eq 0 ]
   # Summary still rendered so the user sees what was found.
-  [[ "$output" == *"2 updates available"* ]]
-  [[ "$output" == *"gh"* ]]
+  [[ "$output" == *"2 updates available"* ]] || return 1
+  [[ "$output" == *"gh"* ]] || return 1
   # Prompt line shown as auto-dismissed.
-  [[ "$output" == *"Update all? [Y/n/s]"* ]]
-  [[ "$output" == *"typed input detected"* ]]
+  [[ "$output" == *"Update all? [Y/n/s]"* ]] || return 1
+  [[ "$output" == *"typed input detected"* ]] || return 1
   # 'n' branch reached: skip notice, no upgrades.
-  [[ "$output" == *"Skipped."* ]]
-  [[ "$output" != *"fixture upgraded"* ]]
-  [[ "$output" != *"fixture installed"* ]]
+  [[ "$output" == *"Skipped."* ]] || return 1
+  [[ "$output" != *"fixture upgraded"* ]] || return 1
+  [[ "$output" != *"fixture installed"* ]] || return 1
 }
 
 @test "prompt_and_upgrade reads normally when stdin has no typed input" {
@@ -947,7 +947,7 @@ _WAIT_WORKER='
     _zpun_ui_prompt_and_upgrade \"\${lines[@]}\" <<< 'n'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"1 update available"* ]]
-  [[ "$output" != *"typed input detected"* ]]
-  [[ "$output" == *"Skipped."* ]]
+  [[ "$output" == *"1 update available"* ]] || return 1
+  [[ "$output" != *"typed input detected"* ]] || return 1
+  [[ "$output" == *"Skipped."* ]] || return 1
 }

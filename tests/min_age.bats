@@ -61,7 +61,7 @@ teardown() { teardown_env ; }
 @test "satisfied returns 0 (pass-through) when threshold is 0" {
   run run_plugin_zsh "_zpun_min_age_satisfied npm anything 1.0.0 && echo PASS || echo BLOCK"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PASS"* ]]
+  [[ "$output" == *"PASS"* ]] || return 1
 }
 
 @test "satisfied passes when cached entry is older than threshold" {
@@ -72,7 +72,7 @@ teardown() { teardown_env ; }
     _zpun_min_age_satisfied npm oldpkg 1.0.0 && echo PASS || echo BLOCK
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PASS"* ]]
+  [[ "$output" == *"PASS"* ]] || return 1
 }
 
 @test "satisfied blocks when cached entry is fresher than threshold" {
@@ -83,7 +83,7 @@ teardown() { teardown_env ; }
     _zpun_min_age_satisfied npm freshpkg 1.0.0 && echo PASS || echo BLOCK
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BLOCK"* ]]
+  [[ "$output" == *"BLOCK"* ]] || return 1
 }
 
 @test "satisfied is fail-open when version is the '?' sentinel" {
@@ -92,7 +92,7 @@ teardown() { teardown_env ; }
     _zpun_min_age_satisfied brew gh '?' && echo PASS || echo BLOCK
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PASS"* ]]
+  [[ "$output" == *"PASS"* ]] || return 1
 }
 
 @test "satisfied is fail-open when lookup function returns nothing" {
@@ -104,7 +104,7 @@ teardown() { teardown_env ; }
     _zpun_min_age_satisfied npm noexist 999.999.999 && echo PASS || echo BLOCK
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PASS"* ]]
+  [[ "$output" == *"PASS"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -125,7 +125,7 @@ teardown() { teardown_env ; }
     _zpun_min_age_cache_get npm absent 0.0.0 && echo HIT || echo MISS
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"MISS"* ]]
+  [[ "$output" == *"MISS"* ]] || return 1
 }
 
 @test "cache_get returns the most recent entry on duplicate keys" {
@@ -175,7 +175,7 @@ teardown() { teardown_env ; }
 @test "iso8601 returns 1 on garbage input" {
   run run_plugin_zsh "_zpun_min_age_parse_iso8601 'not a timestamp' && echo OK || echo FAIL"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"FAIL"* ]]
+  [[ "$output" == *"FAIL"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -234,7 +234,7 @@ teardown() { teardown_env ; }
   ZPUN_FIXTURE_CURL=missing run run_plugin_zsh "_zpun_min_age_lookup_brew cmake 4.3.2 && echo OK || echo FAIL"
   [ "$status" -eq 0 ]
   # 'missing' mode returns [] for both repos, so the lookup should fail-open.
-  [[ "$output" == *"FAIL"* ]]
+  [[ "$output" == *"FAIL"* ]] || return 1
 }
 
 @test "brew lookup returns nothing when curl fixture fails" {
@@ -252,8 +252,8 @@ teardown() { teardown_env ; }
     _zpun_min_age_cache_get brew blender 5.1.1
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"3"* ]]               # three cache entries
-  [[ "$output" == *"1579091696"* ]]      # 2020-01-15Z, repeated 3 times
+  [[ "$output" == *"3"* ]] || return 1               # three cache entries
+  [[ "$output" == *"1579091696"* ]] || return 1      # 2020-01-15Z, repeated 3 times
 }
 
 @test "prefetch_brew skips entries that are already cached" {
@@ -265,14 +265,14 @@ teardown() { teardown_env ; }
   "
   [ "$status" -eq 0 ]
   # cmake's pre-existing cache value must not be overwritten
-  [[ "$output" == *"COUNT=2"* ]]
-  [[ "$output" == *"1234567890"* ]]
+  [[ "$output" == *"COUNT=2"* ]] || return 1
+  [[ "$output" == *"1234567890"* ]] || return 1
 }
 
 @test "prefetch dispatcher is a no-op for managers without a hook" {
   run run_plugin_zsh "_zpun_min_age_prefetch npm typescript 5.5.0 && echo OK || echo FAIL"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"OK"* ]]
+  [[ "$output" == *"OK"* ]] || return 1
 }
 
 @test "prefetch_brew handles many names via REST fallback (parallelism=4)" {
@@ -286,7 +286,7 @@ teardown() { teardown_env ; }
   '
   [ "$status" -eq 0 ]
   # 9 names, all should land in cache (8 formulae + 1 cask).
-  [[ "$output" == *"COUNT=9"* ]]
+  [[ "$output" == *"COUNT=9"* ]] || return 1
 }
 
 @test "prefetch_brew with parallelism=1 still produces correct results" {
@@ -296,8 +296,8 @@ teardown() { teardown_env ; }
     _zpun_min_age_cache_get brew gh 2.62.0
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"COUNT=3"* ]]
-  [[ "$output" == *"1579091696"* ]]
+  [[ "$output" == *"COUNT=3"* ]] || return 1
+  [[ "$output" == *"1579091696"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -310,7 +310,7 @@ teardown() { teardown_env ; }
     _zpun_min_age_satisfied npm typescript 5.5.0 && echo PASS || echo BLOCK
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BLOCK"* ]]
+  [[ "$output" == *"BLOCK"* ]] || return 1
 }
 
 @test "collector eagerly sources provider files for min-age lookups" {
@@ -329,8 +329,8 @@ teardown() { teardown_env ; }
     (( \$+functions[_zpun_min_age_lookup_npm] )) && echo AFTER_DEFINED || echo AFTER_UNDEFINED
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BEFORE_UNDEFINED"* ]]
-  [[ "$output" == *"AFTER_DEFINED"* ]]
+  [[ "$output" == *"BEFORE_UNDEFINED"* ]] || return 1
+  [[ "$output" == *"AFTER_DEFINED"* ]] || return 1
 }
 
 @test "satisfied uses uv lookup (via curl fixture) and blocks fresh entries" {
@@ -339,5 +339,5 @@ teardown() { teardown_env ; }
     _zpun_min_age_satisfied uv ruff 0.6.4 && echo PASS || echo BLOCK
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BLOCK"* ]]
+  [[ "$output" == *"BLOCK"* ]] || return 1
 }

@@ -8,21 +8,21 @@ teardown() { teardown_env ; }
 @test "fresh install with no stampfile is immediately due for a check" {
   run run_plugin_zsh "_zpun_rate_limit_is_due && echo DUE || echo NOT_DUE"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"DUE"* ]]
+  [[ "$output" == *"DUE"* ]] || return 1
 }
 
 @test "rate-limit blocks within interval" {
   run_plugin_zsh "_zpun_rate_limit_stamp"
   run run_plugin_zsh "_zpun_rate_limit_is_due && echo DUE || echo NOT_DUE"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"NOT_DUE"* ]]
+  [[ "$output" == *"NOT_DUE"* ]] || return 1
 }
 
 @test "FORCE overrides rate-limit" {
   run_plugin_zsh "_zpun_rate_limit_stamp"
   ZSH_PKG_UPDATE_NAG_FORCE=1 run run_plugin_zsh "_zpun_rate_limit_is_due && echo DUE || echo NOT_DUE"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"DUE"* ]]
+  [[ "$output" == *"DUE"* ]] || return 1
 }
 
 @test "stamp refresh updates mtime" {
@@ -42,8 +42,8 @@ teardown() { teardown_env ; }
   run_plugin_zsh "_zpun_rate_limit_acquire_lock && echo ONE"
   run run_plugin_zsh "_zpun_rate_limit_acquire_lock && echo TWO || echo LOCKED"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"LOCKED"* ]]
+  [[ "$output" == *"LOCKED"* ]] || return 1
   run_plugin_zsh "_zpun_rate_limit_release_lock"
   run run_plugin_zsh "_zpun_rate_limit_acquire_lock && echo FREE"
-  [[ "$output" == *"FREE"* ]]
+  [[ "$output" == *"FREE"* ]] || return 1
 }

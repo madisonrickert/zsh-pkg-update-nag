@@ -13,9 +13,9 @@ teardown() { teardown_env ; }
       _zpun_ui_present \$'brew\tgh\t2.60.0\t2.62.0' \$'npm\tpnpm\t9.0.0\t9.5.1'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"2 updates available"* ]]
-  [[ "$output" == *"gh"* ]]
-  [[ "$output" == *"pnpm"* ]]
+  [[ "$output" == *"2 updates available"* ]] || return 1
+  [[ "$output" == *"gh"* ]] || return 1
+  [[ "$output" == *"pnpm"* ]] || return 1
 }
 
 @test "reminder mode prints the upgrade instruction and no prompt" {
@@ -24,8 +24,8 @@ teardown() { teardown_env ; }
       _zpun_ui_present \$'brew\tgh\t2.60.0\t2.62.0'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"zsh-pkg-update-nag --now"* ]]
-  [[ "$output" != *"[Y/n/s]"* ]]
+  [[ "$output" == *"zsh-pkg-update-nag --now"* ]] || return 1
+  [[ "$output" != *"[Y/n/s]"* ]] || return 1
 }
 
 @test "reminder command is configurable" {
@@ -35,8 +35,8 @@ teardown() { teardown_env ; }
       _zpun_ui_present \$'brew\tgh\t2.60.0\t2.62.0'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Run  update-nag  to upgrade."* ]]
-  [[ "$output" != *"zsh-pkg-update-nag --now"* ]]
+  [[ "$output" == *"Run  update-nag  to upgrade."* ]] || return 1
+  [[ "$output" != *"zsh-pkg-update-nag --now"* ]] || return 1
 }
 
 @test "prompt is the default mode (dispatches to the interactive path)" {
@@ -49,8 +49,8 @@ teardown() { teardown_env ; }
     _zpun_ui_present \$'brew\tgh\t2.60.0\t2.62.0'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PROMPT_PATH"* ]]
-  [[ "$output" != *"REMINDER_PATH"* ]]
+  [[ "$output" == *"PROMPT_PATH"* ]] || return 1
+  [[ "$output" != *"REMINDER_PATH"* ]] || return 1
 }
 
 @test "--now forces the prompt path even when reminder mode is set in the config file" {
@@ -70,8 +70,8 @@ teardown() { teardown_env ; }
     zsh-pkg-update-nag --now
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PROMPT_PATH"* ]]
-  [[ "$output" != *"REMINDER_PATH"* ]]
+  [[ "$output" == *"PROMPT_PATH"* ]] || return 1
+  [[ "$output" != *"REMINDER_PATH"* ]] || return 1
 }
 
 @test "check-env reports reminder mode and its command" {
@@ -81,12 +81,12 @@ teardown() { teardown_env ; }
     _zpun_ui_print_env
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"mode:"* ]]
-  [[ "$output" == *"reminder"* ]]
-  [[ "$output" == *"my-upgrade"* ]]
+  [[ "$output" == *"mode:"* ]] || return 1
+  [[ "$output" == *"reminder"* ]] || return 1
+  [[ "$output" == *"my-upgrade"* ]] || return 1
   # Guard the zsh local re-declaration pitfall: a `local mode=…` in
   # _zpun_ui_print_env would leak a bare `mode=<value>` line to stdout.
-  [[ "$output" != *$'\nmode='* ]]
+  [[ "$output" != *$'\nmode='* ]] || return 1
 }
 
 @test "check-env flags an unrecognized mode value instead of hiding it" {
@@ -95,8 +95,8 @@ teardown() { teardown_env ; }
     _zpun_ui_print_env
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"mode:"* ]]
-  [[ "$output" == *"unrecognized value \"Reminder\""* ]]
+  [[ "$output" == *"mode:"* ]] || return 1
+  [[ "$output" == *"unrecognized value \"Reminder\""* ]] || return 1
 }
 
 # _zpun_ui_mode is the single source of truth for the recognized presentation
@@ -112,7 +112,7 @@ teardown() { teardown_env ; }
     print \"REPLY=\$REPLY rc=\$rc\"
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"REPLY=reminder rc=0"* ]]
+  [[ "$output" == *"REPLY=reminder rc=0"* ]] || return 1
 }
 
 @test "_zpun_ui_mode defaults an unset mode to prompt, recognized" {
@@ -122,7 +122,7 @@ teardown() { teardown_env ; }
     print \"REPLY=\$REPLY rc=\$rc\"
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"REPLY=prompt rc=0"* ]]
+  [[ "$output" == *"REPLY=prompt rc=0"* ]] || return 1
 }
 
 @test "_zpun_ui_mode coerces an unrecognized value to prompt and returns 1" {
@@ -132,5 +132,5 @@ teardown() { teardown_env ; }
     print \"REPLY=\$REPLY rc=\$rc\"
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"REPLY=prompt rc=1"* ]]
+  [[ "$output" == *"REPLY=prompt rc=1"* ]] || return 1
 }
