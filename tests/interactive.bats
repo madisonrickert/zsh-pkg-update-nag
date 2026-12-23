@@ -162,6 +162,69 @@ _zpun_run_upgrade() { print -r -- "UPGRADING:$2"; sleep 3 }
   [[ "$output" != *"update npm"* ]] || return 1
 }
 
+# A TRAPINT of the user's own that returns 0 tells zsh the signal was handled,
+# so an interrupted `read` would carry on and take the next key as the answer.
+# At session start no _zpun_main is around the prompt to set its own trap.
+_USER_TRAPINT='
+TRAPINT() { print CAU""GHT; return 0 }
+_dispatch_ready() {
+  _zpun_dispatch
+  while [[ ! -e $(_zpun_pending_path) ]]; do sleep 0.05; done
+}
+_dispatch_ready
+'
+
+@test "session start, user TRAPINT: Ctrl-C at [Y/n/s], then Enter, upgrades nothing" {
+  run run_plugin_tty "$_STUBS$_USER_TRAPINT" \
+    'Update all*›' $'\003' \
+    '(P1> |CAUGHT)' $'\n' \
+    'P[12]> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADED"* ]] || return 1
+}
+
+@test "session start, user TRAPINT: Ctrl-C during an upgrade stops the rest" {
+  run run_plugin_tty "$_STUBS$_SLOW_UPGRADE$_USER_TRAPINT" \
+    'Update all*›' y \
+    'UPGRADING:gh' $'\003' \
+    'P1> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADING:foo"* ]] || return 1
+}
+
+@test "session start: the user's own TRAPINT works again afterwards" {
+  run run_plugin_tty "$_STUBS$_USER_TRAPINT" \
+    'Update all*›' n \
+    'P1> ' $'kill -INT $$\n' \
+    'CAUGHT'
+  [ "$status" -eq 0 ]
+}
+
+# The prompt turns echo on for the answer key. If the terminal had echo off
+# to begin with, a Ctrl-C right then must still put it back off.
+@test "tty: Ctrl-C as the prompt enables echo leaves an echo-off terminal off" {
+  run run_plugin_tty "$_STUBS
+stty() {
+  command stty \"\$@\"
+  local rc=\$?
+  [[ \"\$*\" == echo && -z \$_hit ]] && { typeset -g _hit=1; kill -INT \$\$ }
+  return \$rc
+}
+t() {
+  command stty -echo
+  zsh-pkg-update-nag --now
+  local cur=\" \${\$(command stty -a)//[;\$'\n\t']/ } \"
+  command stty echo
+  [[ \$cur == *' -echo '* ]] && print ECHO_OFF || print ECHO_ON
+}" \
+    'P1> ' $'t\n' \
+    'ECHO_(ON|OFF)'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ECHO_OFF"* ]] || return 1
+}
+
 # ---------------------------------------------------------------------------
 # `exec zsh` replaces the shell but keeps its PID and its running scan
 # ---------------------------------------------------------------------------

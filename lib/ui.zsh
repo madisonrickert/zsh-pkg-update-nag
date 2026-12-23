@@ -227,6 +227,17 @@ _zpun_input_capture_drain() {
   return 0
 }
 
+# _zpun_prompt_echo_off — undo the echo _zpun_ui_read_choice turns on for the
+# answer key during a capture. Does nothing the second time, so it can't turn
+# echo off on a terminal that has already been handed back.
+_zpun_prompt_echo_off() {
+  emulate -L zsh
+  setopt local_options
+  (( ${+_ZPUN_PROMPT_ECHO} )) || return 0
+  unset _ZPUN_PROMPT_ECHO
+  stty -echo 2>/dev/null
+}
+
 # _zpun_input_capture_end — final drain, push the captured bytes onto ZLE's
 # editor buffer with `print -z` so the user's typed-ahead input lands on the
 # next interactive prompt, and restore the tty. Idempotent — safe to call from
@@ -243,6 +254,7 @@ _zpun_input_capture_end() {
   (( ${+_ZPUN_TTY_SAVED} )) || return 0
   _zpun_input_capture_drain
   [[ -n $_ZPUN_INPUT_BUFFER ]] && print -z -- "$_ZPUN_INPUT_BUFFER"
+  _zpun_prompt_echo_off
   _zpun_tty_undo "$_ZPUN_TTY_SAVED"
   unset _ZPUN_TTY_SAVED _ZPUN_INPUT_BUFFER
 }
@@ -358,11 +370,11 @@ _zpun_ui_read_choice() {
   if [[ -t 0 ]]; then
     if (( ${+_ZPUN_TTY_SAVED} )); then
       _zpun_input_capture_drain
+      # Noted before it happens, so whoever ends the session undoes it: our
+      # EXIT trap, or _zpun_input_capture_end if a signal gets there first.
+      typeset -g _ZPUN_PROMPT_ECHO=1
+      trap '_zpun_prompt_echo_off' EXIT
       stty echo 2>/dev/null
-      # If a signal-driven outer trap ends the session mid-read (clearing
-      # _ZPUN_TTY_SAVED), our cleanup must NOT then turn echo back off on a
-      # terminal that is about to be handed back — the gate guards that.
-      trap '(( ${+_ZPUN_TTY_SAVED} )) && stty -echo 2>/dev/null' EXIT
     elif _zpun_tty_apply -icanon echo; then
       token=$REPLY
       # The token is `stty -g` strings, flags, and tabs — never a single
@@ -376,8 +388,7 @@ _zpun_ui_read_choice() {
   # interrupted `read` once an outer function's trap has run, and the next key
   # would then be taken as the answer. A trap local to this function can return
   # from it instead. The flag check covers an INT taken inside a helper above:
-  # that one only returned from the helper. (With no _zpun_main around us, as
-  # in the precmd path, the default INT handling already aborts everything.)
+  # that one only returned from the helper.
   if (( ${+_ZPUN_INTERRUPTED} )); then
     trap '_ZPUN_INTERRUPTED=1; REPLY=n; print >&2; return 130' INT
     if (( _ZPUN_INTERRUPTED )); then
@@ -432,6 +443,14 @@ _zpun_ui_prompt_and_upgrade() {
 
   local -a lines
   lines=( "$@" )
+
+  # At session start no _zpun_main is around us to say what Ctrl-C means, and
+  # a TRAPINT of the user's own could let an interrupted `read` carry on. Bring
+  # the same flag and trap; both end with this function.
+  if (( ! ${+_ZPUN_INTERRUPTED} )); then
+    local _ZPUN_INTERRUPTED=0
+    trap '_ZPUN_INTERRUPTED=1' INT
+  fi
 
   _zpun_ui_render_summary "${lines[@]}"
 
