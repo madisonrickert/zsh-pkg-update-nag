@@ -123,10 +123,94 @@ _zpun_state_dir() {
   print -r -- "${XDG_STATE_HOME:-$HOME/.local/state}/zsh-pkg-update-nag"
 }
 
+# _zpun_pending_path — per-shell pending file, keyed by PID. Scan results
+# belong to the shell that spawned them, so a cross-shell precmd can no
+# longer consume another window's scan and pop a presentation (with its
+# blocking prompt) there. zsh keeps $$ as the parent shell's PID inside
+# subshells, so the parent, the deferred subshell it forks, and the precmd
+# hook all agree on the name. (The legacy shared name was "pending_updates";
+# a stale legacy file is harmless and simply never gets consumed — the rate
+# limit gates the next real scan.)
 _zpun_pending_path() {
   emulate -L zsh
   setopt local_options
-  print -r -- "$(_zpun_state_dir)/pending_updates"
+  print -r -- "$(_zpun_state_dir)/pending.$$"
+}
+
+# _zpun_own_scan_pid <state-dir> — 0, with the worker's PID in REPLY, when a
+# scan launched by this shell is still running. The launching shell records the
+# worker in scan.$$; since `exec zsh` keeps both $$ and its children, this also
+# recognizes a scan started by the shell we replaced. A recorded PID that is
+# alive may still be a stranger's (reused after a crash), so its parent must be
+# us. Otherwise removes the file and returns 1. `ps` runs only when the file
+# exists, so an ordinary startup pays for one file test.
+_zpun_own_scan_pid() {
+  emulate -L zsh
+  setopt local_options
+  local scan=$1/scan.$$ pid parent
+  REPLY=
+  [[ -e $scan ]] || return 1
+  pid=$(<"$scan") 2>/dev/null
+  if [[ $pid == <-> ]] && kill -0 $pid 2>/dev/null; then
+    parent=$(ps -o ppid= -p $pid 2>/dev/null)
+    if [[ ${parent// /} == $$ ]]; then
+      REPLY=$pid
+      return 0
+    fi
+  fi
+  rm -f "$scan" 2>/dev/null
+  return 1
+}
+
+# _zpun_pending_owner_alive <pending-file> — 0 when the shell that owns the
+# file (the PID in pending.<pid>, pending.<pid>.adopted or scan.<pid>) is still
+# running. Such a file is NOT a leftover: its
+# owner is merely busy in a foreground command and will consume it at its
+# next prompt. `kill -0` is a builtin, so this costs no fork. A PID reused by
+# an unrelated process reads as alive, which errs on the side of leaving
+# the file alone.
+_zpun_pending_owner_alive() {
+  emulate -L zsh
+  setopt local_options
+  local pid=${${1##*/(pending|scan).}%.adopted}
+  [[ $pid == <-> ]] || return 1
+  kill -0 $pid 2>/dev/null
+}
+
+# _zpun_pending_leftovers <own-pending> — set reply to the pending files in
+# <own-pending>'s directory left by shells that have died, excluding
+# <own-pending> itself and in-progress `.tmp` writes. <own-pending>.adopted
+# counts as left behind: it holds results of the shell this one replaced
+# through `exec`. Files over an hour old are deleted instead of returned:
+# stale enough to let the rate limit govern the next real scan. Dead shells'
+# scan.<pid> files are deleted too. Runs on the startup path, so it is
+# fork-free unless there is something to delete: the directory comes from the
+# argument rather than a $(_zpun_state_dir) subshell, and the glob qualifier
+# `mm+60` does the age test without `date`/`stat` (`mh+1` would mean two hours:
+# zsh drops the fraction before comparing).
+_zpun_pending_leftovers() {
+  emulate -L zsh
+  setopt local_options extended_glob
+  local own=$1
+  local dir=${own:h}
+  local -a candidates stale
+  local f
+  candidates=( $dir/pending.<->(|.adopted)(N) )
+  stale=( $dir/pending.<->(|.adopted)(Nmm+60) )
+  reply=()
+  for f in "${candidates[@]}"; do
+    [[ $f == "$own" ]] && continue
+    [[ $f != "$own.adopted" ]] && _zpun_pending_owner_alive "$f" && continue
+    if (( ${stale[(Ie)$f]} )); then
+      rm -f "$f" 2>/dev/null
+    else
+      reply+=( "$f" )
+    fi
+  done
+  for f in $dir/scan.<->(N); do
+    [[ $f == */scan.$$ ]] || _zpun_pending_owner_alive "$f" || rm -f "$f" 2>/dev/null
+  done
+  return 0
 }
 
 _zpun_age_cache_path() {

@@ -1,0 +1,378 @@
+#!/usr/bin/env bats
+# End-to-end behavior in a real interactive shell on a pseudo-terminal: what
+# the user types, what they see, and the state their terminal is left in.
+#
+# Assertions use `[ ]` or `|| return 1`: bash 3.2 (macOS) does not fail a
+# test on a non-final `[[ ]]` that is false.
+
+load helpers
+
+setup()    { setup_env ; }
+teardown() { teardown_env ; }
+
+# _STUBS — rc text: a scan that finds two updates, upgrades that only say so,
+# and `st`, which reports whether the terminal is in its normal line-editing
+# state. Marker words are split so the echoed command line never matches.
+_STUBS='
+_zpun_collect_outdated() {
+  print -r -- $'\''brew\tgh\t1\t2'\''
+  print -r -- $'\''npm\tfoo\t1\t2'\''
+}
+_zpun_run_upgrade() { print -r -- "UPGRADED:$2" }
+st() {
+  local cur=" ${$(stty -a)//[;$'\''\n'\''$'\''\t'\'']/ } "
+  [[ $cur == *" echo "* && $cur == *" icanon "* ]] && print TTY""OK || print TTY""BAD
+}
+'
+
+# _SLOW_SCAN — rc text: announce the scan has begun, then take a while.
+_SLOW_SCAN='
+_zpun_collect_outdated() {
+  print -u2 -r -- SCAN""NING
+  sleep 2
+  print -r -- $'\''brew\tgh\t1\t2'\''
+}
+'
+
+# ---------------------------------------------------------------------------
+# The terminal is handed back as soon as the capture ends
+# ---------------------------------------------------------------------------
+
+@test "tty: --now answered n leaves echo and icanon on for the next command" {
+  run run_plugin_tty "$_STUBS" \
+    'P1> ' $'zsh-pkg-update-nag --now; st\n' \
+    'Update all*›' n \
+    'TTY(OK|BAD)'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"TTYOK"* ]] || return 1
+}
+
+@test "tty: Ctrl-C during a --now scan leaves echo and icanon on" {
+  run run_plugin_tty "$_STUBS$_SLOW_SCAN" \
+    'P1> ' $'zsh-pkg-update-nag --now; st\n' \
+    'SCANNING' $'\003' \
+    'TTY(OK|BAD)'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"TTYOK"* ]] || return 1
+}
+
+@test "tty: upgraders get echo and icanon for their own questions" {
+  run run_plugin_tty "$_STUBS
+_zpun_run_upgrade() { st }" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"TTYOK"*"TTYOK"* ]] || return 1
+  [[ "$output" != *"TTYBAD"* ]] || return 1
+}
+
+@test "tty: text typed during a scan lands on the next prompt" {
+  run run_plugin_tty "$_STUBS$_SLOW_SCAN" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'SCANNING' 'print TYPED""AHEAD' \
+    'P2> ' $'\n' \
+    'TYPEDAHEAD'
+  [ "$status" -eq 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# Ctrl-C at a prompt means no, to this question and every later one
+# ---------------------------------------------------------------------------
+
+@test "Ctrl-C at the per-package prompt, then Enter, upgrades nothing" {
+  run run_plugin_tty "$_STUBS" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update brew*\]' $'\003' \
+    '(P2> |update npm*\])' $'\n' \
+    'P3> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADED"* ]] || return 1
+}
+
+@test "Ctrl-C at [Y/n/s] stops" {
+  run run_plugin_tty "$_STUBS" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"Skipped"* ]] || return 1
+  [[ "$output" != *"UPGRADED"* ]] || return 1
+}
+
+# A trap's `return` only leaves the function the signal landed in, so a
+# Ctrl-C inside a helper resumes its caller, which must not then read a key.
+@test "Ctrl-C inside a helper of the per-package prompt still stops" {
+  run run_plugin_tty "$_STUBS
+functions -c _zpun_tty_apply _real_tty_apply
+_zpun_tty_apply() {
+  _real_tty_apply \"\$@\"
+  local rc=\$?
+  [[ \"\$*\" == '-icanon echo' ]] && kill -INT \$\$
+  return \$rc
+}" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADED"* ]] || return 1
+}
+
+@test "Ctrl-C at the last per-package prompt says stopped, not done" {
+  run run_plugin_tty "$_STUBS" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update brew*\]' n \
+    'update npm*\]' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"Done."* ]] || return 1
+}
+
+# _SLOW_UPGRADE — rc text: an upgrader that Ctrl-C kills.
+_SLOW_UPGRADE='
+_zpun_run_upgrade() { print -r -- "UPGRADING:$2"; sleep 3 }
+'
+
+@test "Ctrl-C during an upgrade, after Y: the next one does not start" {
+  run run_plugin_tty "$_STUBS$_SLOW_UPGRADE" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'UPGRADING:gh' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADING:foo"* ]] || return 1
+}
+
+@test "Ctrl-C during an upgrade, after s: the next one is not offered" {
+  run run_plugin_tty "$_STUBS$_SLOW_UPGRADE" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update brew*\]' y \
+    'UPGRADING:gh' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"update npm"* ]] || return 1
+}
+
+# A TRAPINT of the user's own that returns 0 tells zsh the signal was handled,
+# so an interrupted `read` would carry on and take the next key as the answer.
+# At session start no _zpun_main is around the prompt to set its own trap.
+_USER_TRAPINT='
+TRAPINT() { print CAU""GHT; return 0 }
+_dispatch_ready() {
+  _zpun_dispatch
+  while [[ ! -e $(_zpun_pending_path) ]]; do sleep 0.05; done
+}
+_dispatch_ready
+'
+
+@test "session start, user TRAPINT: Ctrl-C at [Y/n/s], then Enter, upgrades nothing" {
+  run run_plugin_tty "$_STUBS$_USER_TRAPINT" \
+    'Update all*›' $'\003' \
+    '(P1> |CAUGHT)' $'\n' \
+    'P[12]> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADED"* ]] || return 1
+}
+
+@test "session start, user TRAPINT: Ctrl-C during an upgrade stops the rest" {
+  run run_plugin_tty "$_STUBS$_SLOW_UPGRADE$_USER_TRAPINT" \
+    'Update all*›' y \
+    'UPGRADING:gh' $'\003' \
+    'P1> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADING:foo"* ]] || return 1
+}
+
+@test "session start: the user's own TRAPINT works again afterwards" {
+  run run_plugin_tty "$_STUBS$_USER_TRAPINT" \
+    'Update all*›' n \
+    'P1> ' $'kill -INT $$\n' \
+    'CAUGHT'
+  [ "$status" -eq 0 ]
+}
+
+# The prompt turns echo on for the answer key. If the terminal had echo off
+# to begin with, a Ctrl-C right then must still put it back off.
+@test "tty: Ctrl-C as the prompt enables echo leaves an echo-off terminal off" {
+  run run_plugin_tty "$_STUBS
+stty() {
+  command stty \"\$@\"
+  local rc=\$?
+  [[ \"\$*\" == echo && -z \$_hit ]] && { typeset -g _hit=1; kill -INT \$\$ }
+  return \$rc
+}
+t() {
+  command stty -echo
+  zsh-pkg-update-nag --now
+  local cur=\" \${\$(command stty -a)//[;\$'\n\t']/ } \"
+  command stty echo
+  [[ \$cur == *' -echo '* ]] && print ECHO_OFF || print ECHO_ON
+}" \
+    'P1> ' $'t\n' \
+    'ECHO_(ON|OFF)'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ECHO_OFF"* ]] || return 1
+}
+
+# ---------------------------------------------------------------------------
+# `exec zsh` replaces the shell but keeps its PID and its running scan
+# ---------------------------------------------------------------------------
+
+@test "exec zsh: results the old shell never showed become a notice" {
+  run run_plugin_tty "$_STUBS
+if [[ ! -e \$TMP_DIR/second ]]; then
+  touch \$TMP_DIR/second
+  _zpun_dispatch
+  precmd_functions=( _prompt_count )   # this shell never gets to show them
+  while [[ -e \$(_zpun_state_dir)/scan.\$\$ || ! -e \$(_zpun_pending_path) ]]; do sleep 0.05; done
+else
+  _zpun_dispatch
+fi" \
+    'P1> ' $'exec zsh -d -i\n' \
+    'P1> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gh"*"to upgrade"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
+}
+
+@test "exec zsh: the new shell waits for the scan already running" {
+  run run_plugin_tty "$_STUBS
+_zpun_collect_outdated() {
+  print -r -- started >> \$TMP_DIR/scans
+  integer n=0
+  while [[ ! -e \$TMP_DIR/go ]] && (( n++ < 200 )); do sleep 0.05; done
+  print -r -- \$'brew\tgh\t1\t2'
+}
+_zpun_dispatch" \
+    'P1> ' $'exec zsh -d -i\n' \
+    'P1> ' $'touch $TMP_DIR/go; while [[ -e $(_zpun_state_dir)/scan.$$ ]]; do sleep 0.05; done\n' \
+    'P2> ' $'print SCANS=$(grep -c . $TMP_DIR/scans)\n' \
+    'SCANS=[0-9]'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gh"*"to upgrade"* ]] || return 1
+  [[ "$output" == *"SCANS=1"* ]] || return 1
+}
+
+# ---------------------------------------------------------------------------
+# The blocking prompt belongs to a session that is just starting: the plugin
+# was loaded by the startup files and no command has run. Anything else gets
+# the notice, which never reads the keyboard.
+# ---------------------------------------------------------------------------
+
+# _DISPATCH_READY — rc text: start the scan and wait for its result, so it is
+# there before the next prompt.
+_DISPATCH_READY='
+_dispatch_ready() {
+  _zpun_dispatch
+  while [[ ! -e $(_zpun_pending_path) ]]; do sleep 0.05; done
+}
+'
+
+_assert_notice() {
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gh"*"to upgrade"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
+}
+
+@test "session start: results ready at the first prompt get the prompt" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+_dispatch_ready" \
+    'Update all*›' n \
+    'P1> '
+  [ "$status" -eq 0 ]
+}
+
+@test "session start: results landing after the first prompt get the notice" {
+  run run_plugin_tty "$_STUBS
+_zpun_collect_outdated() {
+  integer n=0
+  while [[ ! -e \$TMP_DIR/go ]] && (( n++ < 200 )); do sleep 0.05; done
+  print -r -- \$'brew\tgh\t1\t2'
+}
+_zpun_dispatch
+_go() { touch \$TMP_DIR/go }
+precmd_functions+=( _go )   # after the plugin's own hook
+_await_result() { while [[ ! -e \$(_zpun_pending_path) ]]; do sleep 0.05; done }
+zle -N _await_result
+bindkey '^T' _await_result" \
+    'P1> ' $'\024\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}
+
+@test "p10k: bare Enter first still gets the prompt" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+POWERLEVEL9K_INSTANT_PROMPT=quiet
+_dispatch_ready" \
+    'P1> ' $'\n' \
+    'Update all*›' n \
+    'P2> '
+  [ "$status" -eq 0 ]
+}
+
+@test "p10k: a first command that repeats history gets the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+POWERLEVEL9K_INSTANT_PROMPT=quiet
+setopt hist_ignore_dups
+print -s true
+_dispatch_ready" \
+    'P1> ' $'true\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}
+
+# Plugin managers that defer loading run it from a hook, after the first prompt.
+_LOAD_FROM_HOOK='
+_late() {
+  precmd_functions=( ${precmd_functions:#_late} )
+  _dispatch_ready
+}
+precmd_functions+=( _late )
+'
+
+@test "loaded late from a hook: the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY$_LOAD_FROM_HOOK" \
+    'P1> ' $'\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}
+
+@test "loaded late from a hook under p10k: the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY$_LOAD_FROM_HOOK
+POWERLEVEL9K_INSTANT_PROMPT=quiet" \
+    'P1> ' $'\n' \
+    'P2> ' $'\n' \
+    '(P3> |Update all)'
+  _assert_notice
+}
+
+@test "sourced by hand mid-session: the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+print -r -- _dispatch_ready > \$TMP_DIR/late.zsh" \
+    'P1> ' $'source $TMP_DIR/late.zsh\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}
+
+# The startup load found nothing due, so its answer was never used up.
+@test "loaded at startup, then sourced again by hand: the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+mkdir -p \$(_zpun_state_dir)
+_zpun_rate_limit_stamp
+_zpun_dispatch
+print -r -- 'rm -f \$(_zpun_rate_limit_stamp_path); _dispatch_ready' > \$TMP_DIR/late.zsh" \
+    'P1> ' $'source $TMP_DIR/late.zsh\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}

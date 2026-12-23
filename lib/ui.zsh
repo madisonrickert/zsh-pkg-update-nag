@@ -97,7 +97,7 @@ _zpun_ui_status_clear() {
 # moment is intrusive and risks consuming a pre-typed character as the
 # answer. zsh/zselect polls fd 0 with no wait, but the descriptor only
 # delivers bytes outside of canonical-mode line buffering, so we briefly
-# switch to -icanon, poll, and restore the original tty in `always`.
+# switch to -icanon, poll, and undo that one change in `always`.
 #
 # Pattern lifted from dotfiler's _update_core_has_typed_input (which credits
 # Philippe Troin: https://zsh.org/mla/users/2022/msg00062.html).
@@ -106,38 +106,110 @@ _zpun_has_typed_input() {
   setopt local_options
   [[ -t 0 ]] || return 1
   zmodload zsh/zselect 2>/dev/null || return 1
-  local saved
-  saved=$(stty -g 2>/dev/null) || return 1
+  local REPLY undo
+  _zpun_tty_apply -icanon || return 1
+  undo=$REPLY
   {
-    stty -icanon
     zselect -t 0 -r 0
     return $?
   } always {
-    stty "$saved"
+    _zpun_tty_undo "$undo"
   }
 }
 
+# _zpun_tty_apply <mode…> — switch the tty flags named by <mode…> (each
+# `echo`/`-echo`/`icanon`/`-icanon`; `-icanon` also forces `min 1 time 0` so
+# a blocking `read -k` returns on the first byte) and set REPLY to an opaque
+# token for _zpun_tty_undo. The token records the tty before (`stty -g`), the
+# tty as we left it, and the minimal argument list that reverses only what we
+# changed; flags already in the requested state are neither touched nor
+# undone, and `min`/`time` are listed only if they weren't 1/0 to begin with. Returns 1 with the tty untouched when stdin isn't a TTY or its modes
+# can't be read.
+_zpun_tty_apply() {
+  emulate -L zsh
+  setopt local_options
+  REPLY=
+  [[ -t 0 ]] || return 1
+  local raw
+  raw=$(stty -a 2>/dev/null) || return 1
+  # Normalise both BSD ("lflags: icanon … echo …") and GNU ("… icanon …;")
+  # layouts into space-delimited tokens so " echo " can't match "echoe".
+  local cur=" ${raw//[;$'\n'$'\t']/ } "
+  local m flag cbreak=0
+  local -a apply undo
+  for m in "$@"; do
+    flag=${m#-}
+    [[ $m == -icanon ]] && cbreak=1
+    if [[ $m == -* ]]; then
+      [[ $cur == *" $flag "* ]] || continue
+      apply+=( -$flag ); undo+=( $flag )
+    else
+      [[ $cur == *" -$flag "* ]] || continue
+      apply+=( $flag ); undo+=( -$flag )
+    fi
+  done
+  if (( cbreak )); then
+    apply+=( min 1 time 0 )
+    # Both layouts print these as "min = 1".
+    local vmin=${${cur##* min = }%% *} vtime=${${cur##* time = }%% *}
+    if [[ $vmin == <-> && $vtime == <-> ]] && (( vmin != 1 || vtime != 0 )); then
+      undo+=( min $vmin time $vtime )
+    fi
+  fi
+  local before after
+  before=$(stty -g 2>/dev/null) || return 1
+  stty "${apply[@]}" 2>/dev/null
+  after=$(stty -g 2>/dev/null)
+  REPLY="${before}"$'\t'"${after}"$'\t'"${undo[*]}"
+  return 0
+}
+
+# _zpun_tty_undo <token> — reverse a _zpun_tty_apply using the REPLY it
+# returned. If the tty is exactly as we left it, nothing else touched it
+# while we held it, so the saved snapshot is restored verbatim. If it
+# differs, something else changed it in the meantime (a child process,
+# another program sharing the pty, a terminal reset). Replaying the snapshot
+# then would silently revert that change and could leave the terminal in a
+# mode the shell no longer expects, so only the settings we changed are put
+# back and everything else is left as it is now.
+_zpun_tty_undo() {
+  emulate -L zsh
+  setopt local_options
+  [[ -n $1 && -t 0 ]] || return 0
+  local -a parts
+  parts=( "${(@ps:\t:)1}" )
+  local before=$parts[1] after=$parts[2] undo=$parts[3] now
+  now=$(stty -g 2>/dev/null) || return 0
+  if [[ -n $before && $now == "$after" ]]; then
+    stty "$before" 2>/dev/null
+  elif [[ -n $undo ]]; then
+    stty ${=undo} 2>/dev/null
+  fi
+  return 0
+}
+
 # _zpun_input_capture_begin — silently absorb keystrokes during the foreground
-# scan so they don't echo over the spinner. Switches the terminal to
-# -echo -icanon and stays that way through the y/n/s prompt; the prompt's
-# read enables echo just for the answer key, then `_zpun_input_capture_end`
-# restores the saved tty and replays buffered bytes onto the next ZLE prompt
-# via `print -z`. No-op when stdin isn't a TTY (background mode, scripts,
-# captured tests).
+# scan so they don't echo over the spinner, and so a key typed mid-scan is
+# never taken as the y/n/s answer (_zpun_has_typed_input sees it queued and
+# auto-skips). Switches the terminal to -echo -icanon and stays that way
+# through the prompt; the prompt's read enables echo just for the answer key,
+# then `_zpun_input_capture_end` restores the terminal and replays buffered
+# bytes onto the next ZLE prompt via `print -z`. No-op when stdin isn't a TTY
+# (background mode, captured tests).
+#
+# _ZPUN_TTY_SAVED doubles as the "session active" flag: it is set for the
+# session's lifetime and holds the _zpun_tty_apply token.
 #
 # Caller MUST ensure _zpun_input_capture_end runs on every exit path —
 # typically via the existing INT/TERM/EXIT trap in _zpun_main.
 _zpun_input_capture_begin() {
   emulate -L zsh
   setopt local_options
-  [[ -t 0 ]] || return 0
-  local saved
-  saved=$(stty -g 2>/dev/null) || return 0
-  typeset -g _ZPUN_TTY_SAVED=$saved
+  (( ${+_ZPUN_TTY_SAVED} )) && return 0
+  local REPLY
+  _zpun_tty_apply -echo -icanon || return 0
+  typeset -g _ZPUN_TTY_SAVED=$REPLY
   typeset -g _ZPUN_INPUT_BUFFER=
-  # min 1 time 0 makes blocking reads return on the first byte; -t 0 reads
-  # used by _zpun_input_capture_drain are independently non-blocking.
-  stty -echo -icanon min 1 time 0 2>/dev/null
 }
 
 # _zpun_input_capture_drain — append any currently-queued tty bytes to the
@@ -155,17 +227,35 @@ _zpun_input_capture_drain() {
   return 0
 }
 
-# _zpun_input_capture_end — final drain, restore the saved tty, push the
-# captured bytes onto ZLE's editor buffer with `print -z` so the user's
-# typed-ahead input lands on the next interactive prompt. Idempotent — safe
-# to call from a trap that may also fire on the normal exit path.
+# _zpun_prompt_echo_off — undo the echo _zpun_ui_read_choice turns on for the
+# answer key during a capture. Does nothing the second time, so it can't turn
+# echo off on a terminal that has already been handed back.
+_zpun_prompt_echo_off() {
+  emulate -L zsh
+  setopt local_options
+  (( ${+_ZPUN_PROMPT_ECHO} )) || return 0
+  unset _ZPUN_PROMPT_ECHO
+  stty -echo 2>/dev/null
+}
+
+# _zpun_input_capture_end — final drain, push the captured bytes onto ZLE's
+# editor buffer with `print -z` so the user's typed-ahead input lands on the
+# next interactive prompt, and restore the tty. Idempotent — safe to call from
+# a trap that may also fire on the normal exit path.
+#
+# The tty is restored here rather than at the next prompt because there may be
+# no next prompt before something needs it: a script running `--now`, the next
+# command on the same line, an upgrader with questions of its own.
+# _zpun_tty_undo compares before it restores, so a mode another program set
+# while we held the terminal is left alone.
 _zpun_input_capture_end() {
   emulate -L zsh
   setopt local_options
   (( ${+_ZPUN_TTY_SAVED} )) || return 0
   _zpun_input_capture_drain
-  [[ -n $_ZPUN_TTY_SAVED ]] && stty "$_ZPUN_TTY_SAVED" 2>/dev/null
   [[ -n $_ZPUN_INPUT_BUFFER ]] && print -z -- "$_ZPUN_INPUT_BUFFER"
+  _zpun_prompt_echo_off
+  _zpun_tty_undo "$_ZPUN_TTY_SAVED"
   unset _ZPUN_TTY_SAVED _ZPUN_INPUT_BUFFER
 }
 
@@ -220,7 +310,7 @@ _zpun_ui_render_summary() {
     cur=${${(s:	:)line}[3]}
     lat=${${(s:	:)line}[4]}
 
-    if [[ $manager != $prev_manager ]]; then
+    if [[ $manager != "$prev_manager" ]]; then
       label=${_ZPUN_MANAGER_LABELS[$manager]:-$manager}
       _zpun_ui_say header "  $label"
       prev_manager=$manager
@@ -241,14 +331,18 @@ _zpun_ui_render_summary() {
 }
 
 # _zpun_ui_read_choice <prompt> <valid_chars> <default_char>
-# Displays the prompt on stderr so callers can safely $(...)-capture stdout.
-# Emits exactly one character (the chosen key, lowercased) on stdout.
+# Displays the prompt on stderr and sets REPLY to exactly one character (the
+# chosen key, lowercased). Call it directly, never as $(...): it must run in
+# the calling shell so that type-ahead drained into _ZPUN_INPUT_BUFFER
+# survives to be replayed, and so the EXIT-trap gate below sees an outer
+# trap end the capture session. A subshell would get copies of both.
 _zpun_ui_read_choice() {
   emulate -L zsh
   setopt local_options
 
   local prompt=$1 valid=$2 default=$3
-  local key
+  local key token
+  REPLY=
 
   if _zpun_ui_color_enabled; then
     print -nP -r -- "  %F{cyan}${prompt//\%/%%}%f " >&2
@@ -263,40 +357,65 @@ _zpun_ui_read_choice() {
   #    already in -echo -icanon. Drain any queued type-ahead into the shared
   #    buffer so it doesn't get consumed as the answer, then briefly enable
   #    echo so the user sees their keypress. Function-local EXIT trap puts
-  #    echo back off; the surrounding capture session handles full restore.
+  #    echo back off; _zpun_input_capture_end handles the rest.
   #
   # 2. Standalone (per-package prompt during upgrades, or background-mode
   #    precmd path): no capture session active, terminal is whatever the
-  #    user's shell left it. Save it, switch to cbreak with echo, restore on
-  #    exit via function-local EXIT trap.
+  #    user's shell left it. Switch to cbreak with echo for the duration of
+  #    this read, which the user is actively answering, and undo it on exit
+  #    via function-local EXIT trap (compare-then-restore, _zpun_tty_undo).
   #
   # Function-local traps work here because `emulate -L zsh` enables
   # LOCAL_TRAPS, so they fire on every return path including signal unwinds.
-  local saved_tty
   if [[ -t 0 ]]; then
     if (( ${+_ZPUN_TTY_SAVED} )); then
       _zpun_input_capture_drain
+      # Noted before it happens, so whoever ends the session undoes it: our
+      # EXIT trap, or _zpun_input_capture_end if a signal gets there first.
+      typeset -g _ZPUN_PROMPT_ECHO=1
+      trap '_zpun_prompt_echo_off' EXIT
       stty echo 2>/dev/null
-      # If a signal-driven outer trap fully restores the tty mid-read
-      # (clearing _ZPUN_TTY_SAVED), our cleanup must NOT then turn echo
-      # back off on the now-restored terminal — the gate guards that.
-      trap '(( ${+_ZPUN_TTY_SAVED} )) && stty -echo 2>/dev/null' EXIT
-    else
-      saved_tty=$(stty -g 2>/dev/null)
-      if [[ -n $saved_tty ]]; then
-        stty -icanon echo min 1 time 0 2>/dev/null
-        trap "stty '$saved_tty' 2>/dev/null" EXIT
-      fi
+    elif _zpun_tty_apply -icanon echo; then
+      token=$REPLY
+      # The token is `stty -g` strings, flags, and tabs — never a single
+      # quote — so it is safe to embed (expanding it now is the point).
+      # shuck: disable=C008
+      trap "_zpun_tty_undo '$token'" EXIT
     fi
   fi
 
-  # read -k 1 reads a single keypress; -u 0 forces stdin (important for subshells).
+  # Under _zpun_main a Ctrl-C has to end the whole run, but zsh resumes an
+  # interrupted `read` once an outer function's trap has run, and the next key
+  # would then be taken as the answer. A trap local to this function can return
+  # from it instead. The flag check covers an INT taken inside a helper above:
+  # that one only returned from the helper.
+  if (( ${+_ZPUN_INTERRUPTED} )); then
+    trap '_ZPUN_INTERRUPTED=1; REPLY=n; print >&2; return 130' INT
+    if (( _ZPUN_INTERRUPTED )); then
+      print >&2
+      REPLY=n
+      return 0
+    fi
+  fi
+
+  # read -k 1 reads a single keypress; -u 0 forces stdin.
   if ! read -k 1 -u 0 key; then
+    # EOF (Ctrl-D, closed stdin) or an interrupted read must DECLINE, not
+    # accept: only an explicit valid key — or the [Y/n] Enter default —
+    # accepts. Mirrors the update-impl pattern `read ... || _ans=n`.
     print >&2
-    print -r -- "$default"
-    return
+    if [[ $valid == *n* ]]; then
+      REPLY=n
+    else
+      REPLY=$default
+    fi
+    return 0
   fi
   print >&2
+  if (( ${_ZPUN_INTERRUPTED:-0} )); then
+    REPLY=n
+    return 0
+  fi
 
   if [[ -z $key || $key == $'\n' || $key == $'\r' ]]; then
     key=$default
@@ -314,7 +433,7 @@ _zpun_ui_read_choice() {
     # 'q' must not silently confirm.
     [[ $valid == *n* ]] && key=n || key=$default
   fi
-  print -r -- "$key"
+  REPLY=$key
 }
 
 # _zpun_ui_prompt_and_upgrade <lines…> — tier-1 prompt, then run upgrades.
@@ -325,9 +444,17 @@ _zpun_ui_prompt_and_upgrade() {
   local -a lines
   lines=( "$@" )
 
+  # At session start no _zpun_main is around us to say what Ctrl-C means, and
+  # a TRAPINT of the user's own could let an interrupted `read` carry on. Bring
+  # the same flag and trap; both end with this function.
+  if (( ! ${+_ZPUN_INTERRUPTED} )); then
+    local _ZPUN_INTERRUPTED=0
+    trap '_ZPUN_INTERRUPTED=1' INT
+  fi
+
   _zpun_ui_render_summary "${lines[@]}"
 
-  local choice
+  local choice REPLY
   if _zpun_has_typed_input; then
     # User is mid-typing the next command — don't pop a blocking prompt
     # at them and risk consuming a pre-typed key as the answer. Render
@@ -341,18 +468,28 @@ _zpun_ui_prompt_and_upgrade() {
     fi
     choice=n
   else
-    choice=$(_zpun_ui_read_choice "Update all? [Y/n/s] ›" "yns" "y")
+    _zpun_ui_read_choice "Update all? [Y/n/s] ›" "yns" "y"
+    choice=$REPLY
   fi
 
-  # End any active capture session before running upgrades: restore the tty
-  # to a normal cooked+echo state for `brew upgrade`, `npm install -g`, etc.
-  # to behave normally, and replay any captured type-ahead onto the next
-  # ZLE prompt. No-op when no session is active (background-mode precmd).
+  # End any active capture session: restore the tty and replay captured
+  # type-ahead onto the next ZLE prompt. This comes before the upgraders
+  # (`brew upgrade`, `npm install -g`, …), which may ask questions and need
+  # echo and line editing. A no-op when no session is active (background-mode
+  # precmd).
   _zpun_input_capture_end
 
   case $choice in
     y) _zpun_ui_upgrade_all "${lines[@]}" ;;
-    n) _zpun_ui_info "Skipped. Next check in ${zsh_pkg_update_nag_interval_hours}h." ;;
+    n)
+      if (( ${_ZPUN_INTERRUPTED:-0} )); then
+        _zpun_ui_info "Stopped (Ctrl-C)."
+      else
+        # Config global, set by _zpun_config_load.
+        # shuck: disable=C006
+        _zpun_ui_info "Skipped. Next check in ${zsh_pkg_update_nag_interval_hours}h."
+      fi
+      ;;
     s) _zpun_ui_upgrade_individually "${lines[@]}" ;;
   esac
 }
@@ -371,8 +508,24 @@ _zpun_ui_reminder() {
 
   # Indent to line up with the two-space summary block above, so the
   # instruction reads as part of the notice rather than a detached trailer.
+  # Config global, set by _zpun_config_load.
+  # shuck: disable=C006
   local cmd=${zsh_pkg_update_nag_reminder_command}
   _zpun_ui_say prompt "  Run  ${cmd}  to upgrade."
+}
+
+# _zpun_ui_notice <lines…> — non-blocking mid-session presentation: render
+# the tier-1 summary and point at the on-demand upgrade command. NEVER reads
+# the terminal. Used by the deferred precmd when results arrive after the
+# session's first prompt — i.e. potentially the instant the user returned
+# from a foreground application, which is exactly when a blocking single-key
+# read would steal their leading ESC bytes and mangle their typing.
+_zpun_ui_notice() {
+  emulate -L zsh
+  setopt local_options
+
+  _zpun_ui_render_summary "$@"
+  _zpun_ui_say prompt "  Run  ${zsh_pkg_update_nag_reminder_command:-zsh-pkg-update-nag --now}  to upgrade."
 }
 
 # _zpun_ui_mode — single source of truth for the recognized presentation modes.
@@ -428,10 +581,10 @@ _zpun_ui_upgrade_all() {
 
   local line manager pkg ver
   for line in "$@"; do
-    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     manager=${${(s:	:)line}[1]}
     pkg=${${(s:	:)line}[2]}
     ver=${${(s:	:)line}[4]}
+    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     _zpun_run_upgrade "$manager" "$pkg" "$ver" || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
   done
   _zpun_ui_ok "Done."
@@ -441,7 +594,7 @@ _zpun_ui_upgrade_individually() {
   emulate -L zsh
   setopt local_options
 
-  local line manager pkg cur lat choice
+  local line manager pkg cur lat choice REPLY
   for line in "$@"; do
     (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     manager=${${(s:	:)line}[1]}
@@ -449,7 +602,9 @@ _zpun_ui_upgrade_individually() {
     cur=${${(s:	:)line}[3]}
     lat=${${(s:	:)line}[4]}
 
-    choice=$(_zpun_ui_read_choice "update ${manager} ${pkg} ${cur} → ${lat}? [Y/n]" "yn" "y")
+    _zpun_ui_read_choice "update ${manager} ${pkg} ${cur} → ${lat}? [Y/n]" "yn" "y"
+    choice=$REPLY
+    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     if [[ $choice == y ]]; then
       _zpun_run_upgrade "$manager" "$pkg" "$lat" || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
     fi

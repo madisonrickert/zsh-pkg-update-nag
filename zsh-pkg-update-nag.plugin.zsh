@@ -53,6 +53,8 @@ _zpun_min_age_active() {
   local m override_var t
   for m in brew npm pnpm bun uv gem cargo; do
     override_var="zsh_pkg_update_nag_min_age_${m}"
+    # ${(P)+name}: "is the variable NAMED by override_var set" (indirect).
+    # shuck: disable=C006
     if (( ${(P)+override_var} )); then
       t=${(P)override_var:-0}
     else
@@ -267,25 +269,28 @@ _zpun_main() {
   # _ZPUN_INTERRUPTED is the trap → upgrade-loop signal: a Ctrl-C that hits
   # mid-upgrade fires the trap (which cleans up state and disarms itself),
   # but control returns to the next loop iteration unless we explicitly
-  # check. The upgrade loops in lib/ui.zsh test this flag at the top of each
-  # iteration and bail out instead of charging ahead with the next package.
+  # check. The upgrade loops in lib/ui.zsh test this flag before each upgrade and
+  # bail out instead of charging ahead with the next package. The prompts
+  # there set it themselves (see _zpun_ui_read_choice).
   typeset -g _ZPUN_INTERRUPTED=0
   # Safety net: if the user Ctrl-C's mid-scan or the shell exits during the
-  # check, restore the tty (replays any buffered keystrokes onto the next
-  # prompt), clear the status line, release the lock, and refresh the stamp
-  # so we don't re-nag.
+  # check, end the capture (restores the tty and replays any buffered
+  # keystrokes), clear the status line, release the lock, and refresh the
+  # stamp so we don't re-nag.
   trap '_ZPUN_INTERRUPTED=1; _zpun_input_capture_end; _zpun_ui_status_clear; _zpun_rate_limit_release_lock; _zpun_rate_limit_stamp; trap - INT TERM EXIT' INT TERM EXIT
 
+  # Capture spans the scan, so keys typed mid-scan neither echo over the
+  # spinner nor get taken as the y/n/s answer. The long hold is safe: the
+  # tty is restored verbatim only if nothing else changed it meanwhile
+  # (_zpun_tty_undo).
   _zpun_input_capture_begin
 
   local -a outdated
   outdated=( ${(f)"$(_zpun_collect_outdated)"} )
 
   if (( ${#outdated} )); then
-    # Capture stays active through the render (and, in prompt mode, the y/n/s
-    # read) so keystrokes typed after the scan don't echo mid-output or leak
-    # into the read. _zpun_ui_present owns the teardown: it ends the capture
-    # after its mode handler returns, replaying type-ahead onto the next prompt.
+    # _zpun_ui_present owns the teardown: it ends the capture after its mode
+    # handler returns, replaying type-ahead onto the next prompt.
     _zpun_ui_present "${outdated[@]}"
   else
     _zpun_input_capture_end
@@ -312,6 +317,16 @@ _zpun_p10k_instant_prompt_active() {
   esac
 }
 
+# _zpun_preexec_mark — one-shot preexec hook, registered only when p10k makes
+# _zpun_precmd_nag wait a prompt: the user has now run a command, so results
+# may no longer block on the interactive prompt.
+_zpun_preexec_mark() {
+  emulate -L zsh
+  setopt local_options
+  unset _ZPUN_AT_STARTUP
+  preexec_functions=( ${preexec_functions:#_zpun_preexec_mark} )
+}
+
 # _zpun_precmd_nag — one-shot precmd hook registered by _zpun_main_deferred.
 #
 # Pending file format (written atomically by the background subshell):
@@ -325,41 +340,99 @@ _zpun_p10k_instant_prompt_active() {
 #
 # _ZPUN_PRECMD_ANNOUNCED is set by _zpun_main_deferred when this hook is
 # registered, and we capture-and-clear it here as a "first call" sentinel.
-# It drives both the one-shot "(checking…)" notice and the p10k deferral
-# below — both only matter on the very first invocation.
+# It drives the one-shot "(checking…)" notice, leftover delivery, and the
+# p10k deferral below, all of which matter only on the first invocation.
+#
+# session_start is narrower: the first call, in a shell whose startup files
+# loaded us, before the user has run a command (_ZPUN_AT_STARTUP). That is the
+# one moment a blocking prompt is acceptable. Any later arrival may come the
+# instant the user returns from a foreground app, when a single-key read
+# would steal the leading ESC byte of their key sequences, so it gets a
+# non-blocking notice instead. So does a plugin manager that loads us late:
+# the user may already be typing.
 _zpun_precmd_nag() {
   emulate -L zsh
   setopt local_options
 
   local pending=$(_zpun_pending_path)
 
-  local first_call=0
-  if (( ${+_ZPUN_PRECMD_ANNOUNCED} )); then
-    first_call=1
-    unset _ZPUN_PRECMD_ANNOUNCED
+  # Defer one precmd under p10k instant-prompt: the first precmd may run
+  # BEFORE p10k finalizes its pre-prompt buffer (depends on hook registration
+  # order; our hook can be registered before p10k's, since users commonly
+  # source ~/.p10k.zsh after loading plugins). By the second call p10k has
+  # finalized regardless of order. The first-call sentinel survives the
+  # deferral so leftovers and our own results are still delivered on the
+  # second call. That call follows the user's first command line, though, so
+  # it only counts as session start if that was a bare Enter; a one-shot
+  # preexec hook tells, since zsh runs those only for real commands.
+  if (( ${+_ZPUN_PRECMD_ANNOUNCED} && ! ${+_ZPUN_P10K_DEFERRED} )) \
+      && _zpun_p10k_instant_prompt_active; then
+    typeset -g _ZPUN_P10K_DEFERRED=1
+    preexec_functions=( ${preexec_functions:#_zpun_preexec_mark} _zpun_preexec_mark )
+    return 0
   fi
 
+  local first_call=0 session_start=0
+  if (( ${+_ZPUN_PRECMD_ANNOUNCED} )); then
+    first_call=1
+    (( ${+_ZPUN_AT_STARTUP} )) && session_start=1
+    unset _ZPUN_PRECMD_ANNOUNCED _ZPUN_P10K_DEFERRED _ZPUN_AT_STARTUP
+    preexec_functions=( ${preexec_functions:#_zpun_preexec_mark} )
+  fi
+
+  # Leftover pending files from shells that died before consuming their
+  # scan: deliver as a non-blocking notice on the first call. Superseded
+  # (dropped quietly) when this shell's own results already landed before
+  # the prompt — a fresh present beats a dead shell's rows; hour-old
+  # leftovers were already deleted by _zpun_pending_leftovers.
+  if (( first_call )) && (( ${+_ZPUN_LEFTOVER_PENDING} )); then
+    local leftover lcontent lfirst
+    local -a lrows
+    for leftover in "${_ZPUN_LEFTOVER_PENDING[@]}"; do
+      lcontent=$(<"$leftover") 2>/dev/null
+      rm -f "$leftover" 2>/dev/null
+      lfirst=${lcontent%%$'\n'*}
+      if [[ $lfirst == ok || -z $lcontent ]]; then
+        continue
+      fi
+      if [[ $lfirst == err ]]; then
+        _zpun_debug_log "leftover scan from a dead shell failed"
+        continue
+      fi
+      lrows=( ${(f)lcontent} )
+      lrows=( ${lrows:#} )
+      [[ -e $pending ]] && continue
+      (( ${#lrows} )) && _zpun_ui_notice "${lrows[@]}"
+    done
+  fi
+  unset _ZPUN_LEFTOVER_PENDING
+
+  # Is anything still coming? Not if we were registered only to deliver
+  # leftovers, nor if the scan is gone without a result (killed outright, so
+  # its EXIT trap never ran). Ask before looking for the file: a scan that
+  # finishes in between has then already written it.
+  local scanning=0
+  (( ${+_ZPUN_SCAN_IN_FLIGHT} )) && kill -0 $_ZPUN_SCAN_IN_FLIGHT 2>/dev/null && scanning=1
+
   if [[ ! -e $pending ]]; then
+    if (( ! scanning )); then
+      # Stop paying for this hook on every prompt.
+      precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} )
+      unset _ZPUN_SCAN_IN_FLIGHT
+      return 0
+    fi
     # Scan still running. Print a one-shot notice on the first prompt so the
     # user knows something is happening, then wait silently. Suppress under
-    # p10k instant-prompt — printing during the instant-prompt phase corrupts
-    # the prompt buffer. Cosmetic loss only.
+    # p10k instant-prompt — by the time we get here the user has already
+    # seen a prompt, so the notice would be stale. Cosmetic loss only.
     if (( first_call )) && ! _zpun_p10k_instant_prompt_active; then
       _zpun_ui_info "(checking for package updates in the background…)"
     fi
     return 0
   fi
 
-  # Pending file exists. Under p10k instant-prompt, the first precmd may run
-  # BEFORE p10k finalizes its pre-prompt buffer (depends on hook registration
-  # order — our hook can be registered before p10k's, since users commonly
-  # source ~/.p10k.zsh after loading plugins). Defer one precmd: by the
-  # second call p10k has finalized regardless of order.
-  if (( first_call )) && _zpun_p10k_instant_prompt_active; then
-    return 0
-  fi
-
   precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} )
+  unset _ZPUN_SCAN_IN_FLIGHT
 
   local content
   content=$(<"$pending")
@@ -376,7 +449,16 @@ _zpun_precmd_nag() {
       local -a outdated
       outdated=( ${(f)content} )
       outdated=( ${outdated:#} )
-      (( ${#outdated} )) && _zpun_ui_present "${outdated[@]}"
+      (( ${#outdated} )) || return 0
+      if (( session_start )); then
+        # Results were waiting before the user ran anything: the one moment
+        # a blocking prompt is by design.
+        _zpun_ui_present "${outdated[@]}"
+      else
+        # Mid-session arrival: never block. Render the summary and point at
+        # --now; stdin untouched.
+        _zpun_ui_notice "${outdated[@]}"
+      fi
       ;;
   esac
 }
@@ -392,22 +474,53 @@ _zpun_main_deferred() {
 
   _zpun_should_run || return 0
   _zpun_config_load
-
-  # If a previous shell's background scan left results waiting, register the
-  # hook to display them even if the rate limit isn't due for a new scan.
-  # _ZPUN_PRECMD_ANNOUNCED is the "first call" sentinel for _zpun_precmd_nag;
-  # set it here too so the p10k deferral path applies on the orphaned
-  # branch (the "(checking…)" notice naturally won't fire because pending
-  # already exists).
+  # Were we loaded by the shell's startup files? The context starts with
+  # "file" there however deep the plugin manager nests its loading, with
+  # "shfunc" in a hook (deferred loading), and with "toplevel" when typed.
+  # Set before any return below, so no earlier load's answer lingers.
+  if [[ $ZSH_EVAL_CONTEXT == file* ]]; then
+    typeset -g _ZPUN_AT_STARTUP=1
+  else
+    unset _ZPUN_AT_STARTUP
+  fi
+  # Pending is per-shell (pending.$$): scan results belong to the shell that
+  # spawned them, so no other window's precmd can consume them there — the
+  # old shared "pending_updates" file is what let a presentation (and its
+  # blocking prompt) pop in a window the user wasn't watching. Files of other
+  # LIVE shells are theirs to consume; files of dead shells are leftovers,
+  # adopted for a non-blocking first-prompt notice (or deleted if hour-old).
+  #
+  # `exec zsh` replaces the shell but keeps its PID, so the shell we replaced
+  # may have left us a scan that is still running (wait for it, don't start
+  # another) or results it never showed. Results already on disk at startup
+  # are not a fresh scan of ours, so they become a leftover. Check for the
+  # running scan first: its file must not be renamed under it.
   local pending=$(_zpun_pending_path)
-  if [[ -e $pending ]]; then
+  local -a reply
+  local REPLY own_scan=
+  if _zpun_own_scan_pid "${pending:h}"; then
+    own_scan=$REPLY
+  elif [[ -e $pending ]]; then
+    mv -f "$pending" "$pending.adopted" 2>/dev/null
+  fi
+  _zpun_pending_leftovers "$pending"
+  typeset -ga _ZPUN_LEFTOVER_PENDING
+  _ZPUN_LEFTOVER_PENDING=( "${reply[@]}" )
+
+  if [[ -n $own_scan ]]; then
     typeset -g _ZPUN_PRECMD_ANNOUNCED=1
-    precmd_functions+=(_zpun_precmd_nag)
+    typeset -g _ZPUN_SCAN_IN_FLIGHT=$own_scan
+    precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} _zpun_precmd_nag )
     return 0
   fi
 
-  _zpun_rate_limit_is_due || return 0
-  _zpun_rate_limit_acquire_lock || return 0
+  if ! _zpun_rate_limit_is_due || ! _zpun_rate_limit_acquire_lock; then
+    if (( ${#_ZPUN_LEFTOVER_PENDING} )); then
+      typeset -g _ZPUN_PRECMD_ANNOUNCED=1
+      precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} _zpun_precmd_nag )
+    fi
+    return 0
+  fi
 
   # Stderr is redirected to the debug log; _zpun_ui_status already guards on
   # [[ -t 2 ]], so progress messages go silent without any code changes there.
@@ -420,10 +533,24 @@ _zpun_main_deferred() {
     # Invariant: the pending file MUST exist when this subshell exits, so
     # _zpun_precmd_nag has a reliable "done" signal. The trap enforces that on
     # every exit path — signal, mid-scan crash, or silent failure of the mv
-    # below (e.g. read-only XDG_STATE_HOME, ENOSPC). The `[[ -e ]]` guard makes
-    # it a no-op when the happy path already wrote pending; that's why we
-    # don't clear the trap before exit.
-    trap '_zpun_rate_limit_release_lock; [[ -e "$_pending" ]] || print -r -- "err" > "$_pending"; rm -f "$_tmp"' INT TERM EXIT
+    # below (e.g. read-only XDG_STATE_HOME, ENOSPC). _published, not the file
+    # itself, says whether the happy path got there: our shell may already
+    # have consumed and removed the file, and writing "err" then would leave a
+    # false result behind.
+    #
+    # The lock is released here and nowhere else. A second release could
+    # remove the lock of another shell that took it in between. scan.$$ goes
+    # last: while it exists and we are alive, a shell that replaces ours
+    # through `exec` knows to wait for us.
+    #
+    # zsh signal traps resume execution after they run, so INT/TERM must
+    # `exit` explicitly; that in turn fires the EXIT trap. HUP is ignored:
+    # if the terminal closes mid-scan, the scan finishes, and its result
+    # becomes a leftover the next shell adopts.
+    integer _published=0
+    trap '_zpun_rate_limit_release_lock; (( _published )) || [[ -e "$_pending" ]] || print -r -- "err" > "$_pending"; rm -f "$_tmp" "${_pending:h}/scan.$$"' EXIT
+    trap 'exit 1' INT TERM
+    trap '' HUP
 
     local results
     results=$(_zpun_collect_outdated)
@@ -432,14 +559,16 @@ _zpun_main_deferred() {
     else
       print -r -- "ok" > "$_tmp"
     fi
-    mv "$_tmp" "$_pending"
+    mv "$_tmp" "$_pending" && _published=1
 
     _zpun_rate_limit_stamp
-    _zpun_rate_limit_release_lock
   ) 2>>"$(_zpun_debug_log_path)" &!
 
   typeset -g _ZPUN_PRECMD_ANNOUNCED=1
-  precmd_functions+=(_zpun_precmd_nag)
+  typeset -g _ZPUN_SCAN_IN_FLIGHT=$!
+  # Best effort: without it, `exec zsh` just won't recognize this scan.
+  { print -r -- $! > "${pending:h}/scan.$$" } 2>/dev/null
+  precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} _zpun_precmd_nag )
 }
 
 # Public subcommand: `zsh-pkg-update-nag --check-env` for diagnostics; `--now` to force.
