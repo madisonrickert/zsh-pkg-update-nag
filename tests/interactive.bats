@@ -426,6 +426,38 @@ t() {
 }
 
 # ---------------------------------------------------------------------------
+# Ctrl-C while --now is still scanning
+# ---------------------------------------------------------------------------
+
+_assert_scan_stopped() {
+  [ "$status" -eq 0 ] || return 1
+  [ "$(grep -c 'Stopped (Ctrl-C)\.' <<< "$output")" -eq 1 ] || return 1
+  [[ "$output" != *"available"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
+}
+
+@test "Ctrl-C during a --now scan that has found updates: no list, no prompt" {
+  run run_plugin_tty "_zpun_collect_outdated() {
+  print -r -- \$'brew\tgh\t1\t2'
+  print -u2 -r -- SCAN\"\"NING
+  sleep 2
+  print -r -- \$'npm\tfoo\t1\t2'
+}" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'SCANNING' $'\003' \
+    'P2> '
+  _assert_scan_stopped
+}
+
+@test "Ctrl-C during a --now scan that has found nothing yet says stopped" {
+  run run_plugin_tty "$_SLOW_SCAN" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'SCANNING' $'\003' \
+    'P2> '
+  _assert_scan_stopped
+}
+
+# ---------------------------------------------------------------------------
 # `exec zsh` replaces the shell but keeps its PID and its running scan
 # ---------------------------------------------------------------------------
 

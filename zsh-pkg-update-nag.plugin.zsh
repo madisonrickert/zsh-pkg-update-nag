@@ -310,7 +310,13 @@ _zpun_main() {
   local -a outdated
   outdated=( ${(f)"$(_zpun_collect_outdated)"} )
 
-  if (( ${#outdated} )); then
+  if (( _ZPUN_INTERRUPTED )); then
+    # Whatever was collected so far is partial, and there is no prompt to
+    # answer. The trap has already cleaned up; ending the capture is repeated
+    # in case the signal landed inside it.
+    _zpun_input_capture_end
+    _zpun_ui_info "Stopped (Ctrl-C)."
+  elif (( ${#outdated} )); then
     # _zpun_ui_present owns the teardown: it ends the capture after its mode
     # handler returns, replaying type-ahead onto the next prompt.
     _zpun_ui_present "${outdated[@]}"
