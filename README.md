@@ -78,7 +78,7 @@ exec zsh
 
 ### Verify it worked
 
-Open a fresh terminal. The scan runs in the background, so your prompt appears immediately. A dim `(checking…)` notice flashes while the scan is in flight, then results land in place (either the update prompt or `All packages up to date.`) before your next prompt.
+Open a fresh terminal. The scan runs in the background, so your prompt appears immediately. A dim `(checking…)` notice shows while the scan is running. If results are ready by your first prompt, you get the update prompt (or `All packages up to date.`). If they arrive later, which is usual, the next prompt shows a short notice instead, so nothing interrupts your typing.
 
 Confirm detected managers and the computed config any time:
 
@@ -110,7 +110,8 @@ Config file location: `${XDG_CONFIG_HOME:-$HOME/.config}/zsh-pkg-update-nag/conf
 zsh_pkg_update_nag_interval_hours=4
 
 # Presentation at the session-start nag. Default: prompt.
-#   prompt   — render the summary and offer the [Y/n/s] upgrade prompt.
+#   prompt   — render the summary and offer the [Y/n/s] upgrade prompt at
+#              session start. Results that arrive later show a notice.
 #   reminder — render the summary and print a one-line instruction to upgrade
 #              on demand; never prompt, never read the terminal.
 zsh_pkg_update_nag_mode=prompt
@@ -218,15 +219,16 @@ enough to predate it will reject the flag. Leave the setting `on` there.
 Scans run in a background subshell, so plugin load returns immediately and shell startup stays snappy.
 
 - A dim `(checking for package updates in the background…)` notice appears at your first prompt while the scan is in flight.
-- When the scan finishes, the update prompt or `All packages up to date.` lands in place before your next prompt.
-- `--now` always runs synchronously, so progress output stays visible while you wait.
-- If multiple shells open at once, only one runs the scan; the others pick up its result.
+- If results are ready by your first prompt, you get the `[Y/n/s]` update prompt. If they arrive later, the next prompt shows a notice: the list of updates and the command to run. It never waits for a key.
+- Plugin managers that load plugins after startup (zinit's turbo mode, for example) always get the notice.
+- Run `zsh-pkg-update-nag --now` to get the prompt. It scans again, in the foreground, so progress output stays visible while you wait.
+- If multiple shells open at once, only one runs the scan and shows the result. The others stay quiet.
 
 To run synchronously instead (mainly useful when debugging), set `ZSH_PKG_UPDATE_NAG_BACKGROUND=0` before the plugin loads.
 
 ### powerlevel10k instant-prompt
 
-If you use [powerlevel10k](https://github.com/romkatv/powerlevel10k) with instant-prompt enabled, the plugin auto-adapts: the dim "(checking…)" notice is suppressed (cosmetic only), and the results display is deferred one prompt so it lands after p10k finalizes. No action needed.
+If you use [powerlevel10k](https://github.com/romkatv/powerlevel10k) with instant-prompt enabled, the plugin auto-adapts: the dim "(checking…)" notice is suppressed (cosmetic only), and the results display is deferred one prompt so it lands after p10k finalizes. Press Enter on an empty line first and you get the update prompt; run a command first and you get the notice. No action needed.
 
 ## Minimum release age
 
