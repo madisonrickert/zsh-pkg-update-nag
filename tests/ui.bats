@@ -172,10 +172,10 @@ teardown() { teardown_env ; }
 }
 
 # ---------------------------------------------------------------------------
-# tty handling. The capture's tty restore happens only at a prompt
-# (_zpun_tty_restore_precmd): verbatim if nothing else touched the tty while
-# we held it; otherwise only our own flags are flipped back, so another
-# program's change is never clobbered by a stale snapshot.
+# tty handling. Ending the capture restores the tty at once: verbatim if
+# nothing else touched it while we held it; otherwise only what we changed is
+# put back, so another program's change is never clobbered by a stale
+# snapshot.
 # ---------------------------------------------------------------------------
 
 @test "tty_apply: the undo list covers only the flags it actually changed" {
@@ -190,22 +190,30 @@ teardown() { teardown_env ; }
   [[ "$output" == *"undo=[icanon]"* ]]
 }
 
-@test "input_capture: ending the capture does not touch the tty until a prompt" {
+@test "input_capture: a non-interactive run gets its tty back" {
   run run_plugin_pty '
     stty echo icanon
     _zpun_input_capture_begin
+    print -r -- "held: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
     _zpun_input_capture_end
     print -r -- "ended: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
-    print -r -- "hook=${precmd_functions[(r)_zpun_tty_restore_precmd]:-absent}"
-    _zpun_tty_restore_precmd
-    print -r -- "prompt: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
-    print -r -- "after=${precmd_functions[(r)_zpun_tty_restore_precmd]:-absent}"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ended: echo=off icanon=off"* ]]
-  [[ "$output" == *"hook=_zpun_tty_restore_precmd"* ]]
-  [[ "$output" == *"prompt: echo=on icanon=on"* ]]
-  [[ "$output" == *"after=absent"* ]]
+  [[ "$output" == *"held: echo=off icanon=off"* ]] || return 1
+  [[ "$output" == *"ended: echo=on icanon=on"* ]] || return 1
+}
+
+@test "tty_undo: min and time survive a concurrent change" {
+  run run_plugin_pty '
+    stty -icanon ixon min 0 time 5
+    _zpun_tty_apply -echo -icanon
+    stty -ixon   # something else changes the tty while we hold it
+    _zpun_tty_undo "$REPLY"
+    stty -a
+  '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"min = 0"* ]] || return 1
+  [[ "$output" == *"time = 5"* ]] || return 1
 }
 
 @test "input_capture: unchanged tty is restored verbatim (echo-off start stays off)" {
@@ -213,11 +221,10 @@ teardown() { teardown_env ; }
     stty -echo icanon
     _zpun_input_capture_begin
     _zpun_input_capture_end
-    _zpun_tty_restore_precmd
-    print -r -- "prompt: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
+    print -r -- "ended: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"prompt: echo=off icanon=on"* ]]
+  [[ "$output" == *"ended: echo=off icanon=on"* ]]
 }
 
 @test "input_capture: a concurrent tty change survives; only our flags flip back" {
@@ -226,40 +233,10 @@ teardown() { teardown_env ; }
     _zpun_input_capture_begin
     stty -ixon   # something else changes the tty while we hold it
     _zpun_input_capture_end
-    _zpun_tty_restore_precmd
-    print -r -- "prompt: echo=$(tty_flag echo) icanon=$(tty_flag icanon) ixon=$(tty_flag ixon)"
+    print -r -- "ended: echo=$(tty_flag echo) icanon=$(tty_flag icanon) ixon=$(tty_flag ixon)"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"prompt: echo=on icanon=on ixon=off"* ]]
-}
-
-@test "tty_release: hands upgraders echo+icanon before the prompt-time restore" {
-  run run_plugin_pty '
-    stty echo icanon
-    _zpun_input_capture_begin
-    _zpun_input_capture_end
-    _zpun_tty_release
-    print -r -- "released: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
-    _zpun_tty_restore_precmd
-    print -r -- "prompt: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
-  '
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"released: echo=on icanon=on"* ]]
-  [[ "$output" == *"prompt: echo=on icanon=on"* ]]
-}
-
-@test "input_capture: begin while a restore is pending keeps the original snapshot" {
-  run run_plugin_pty '
-    stty echo icanon
-    _zpun_input_capture_begin
-    _zpun_input_capture_end
-    _zpun_input_capture_begin   # tty is still in capture mode here
-    _zpun_input_capture_end
-    _zpun_tty_restore_precmd
-    print -r -- "prompt: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
-  '
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"prompt: echo=on icanon=on"* ]]
+  [[ "$output" == *"ended: echo=on icanon=on ixon=off"* ]]
 }
 
 @test "has_typed_input: leaves the tty exactly as it found it" {

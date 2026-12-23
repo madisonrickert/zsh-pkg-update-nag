@@ -120,9 +120,9 @@ _zpun_has_typed_input() {
 # `echo`/`-echo`/`icanon`/`-icanon`; `-icanon` also forces `min 1 time 0` so
 # a blocking `read -k` returns on the first byte) and set REPLY to an opaque
 # token for _zpun_tty_undo. The token records the tty before (`stty -g`), the
-# tty as we left it, and the minimal flag list that reverses only what we
+# tty as we left it, and the minimal argument list that reverses only what we
 # changed; flags already in the requested state are neither touched nor
-# undone. Returns 1 with the tty untouched when stdin isn't a TTY or its modes
+# undone, and `min`/`time` are listed only if they weren't 1/0 to begin with. Returns 1 with the tty untouched when stdin isn't a TTY or its modes
 # can't be read.
 _zpun_tty_apply() {
   emulate -L zsh
@@ -147,7 +147,14 @@ _zpun_tty_apply() {
       apply+=( $flag ); undo+=( -$flag )
     fi
   done
-  (( cbreak )) && apply+=( min 1 time 0 )
+  if (( cbreak )); then
+    apply+=( min 1 time 0 )
+    # Both layouts print these as "min = 1".
+    local vmin=${${cur##* min = }%% *} vtime=${${cur##* time = }%% *}
+    if [[ $vmin == <-> && $vtime == <-> ]] && (( vmin != 1 || vtime != 0 )); then
+      undo+=( min $vmin time $vtime )
+    fi
+  fi
   local before after
   before=$(stty -g 2>/dev/null) || return 1
   stty "${apply[@]}" 2>/dev/null
@@ -162,7 +169,7 @@ _zpun_tty_apply() {
 # differs, something else changed it in the meantime (a child process,
 # another program sharing the pty, a terminal reset). Replaying the snapshot
 # then would silently revert that change and could leave the terminal in a
-# mode the shell no longer expects, so only the flags we changed are flipped
+# mode the shell no longer expects, so only the settings we changed are put
 # back and everything else is left as it is now.
 _zpun_tty_undo() {
   emulate -L zsh
@@ -185,9 +192,9 @@ _zpun_tty_undo() {
 # never taken as the y/n/s answer (_zpun_has_typed_input sees it queued and
 # auto-skips). Switches the terminal to -echo -icanon and stays that way
 # through the prompt; the prompt's read enables echo just for the answer key,
-# then `_zpun_input_capture_end` replays buffered bytes onto the next ZLE
-# prompt via `print -z` and schedules the tty restore for that prompt. No-op
-# when stdin isn't a TTY (background mode, scripts, captured tests).
+# then `_zpun_input_capture_end` restores the terminal and replays buffered
+# bytes onto the next ZLE prompt via `print -z`. No-op when stdin isn't a TTY
+# (background mode, captured tests).
 #
 # _ZPUN_TTY_SAVED doubles as the "session active" flag: it is set for the
 # session's lifetime and holds the _zpun_tty_apply token.
@@ -198,20 +205,9 @@ _zpun_input_capture_begin() {
   emulate -L zsh
   setopt local_options
   (( ${+_ZPUN_TTY_SAVED} )) && return 0
-  if (( ${+_ZPUN_TTY_RESTORE} )); then
-    # A previous capture's restore is still waiting for its prompt: the tty
-    # is not in its original state, so snapshotting it now would record our
-    # own capture mode as "original". Resume that session instead, keeping
-    # its token (re-apply our flags in case _zpun_tty_release flipped them).
-    typeset -g _ZPUN_TTY_SAVED=$_ZPUN_TTY_RESTORE
-    unset _ZPUN_TTY_RESTORE
-    precmd_functions=( ${precmd_functions:#_zpun_tty_restore_precmd} )
-    stty -echo -icanon min 1 time 0 2>/dev/null
-  else
-    local REPLY
-    _zpun_tty_apply -echo -icanon || return 0
-    typeset -g _ZPUN_TTY_SAVED=$REPLY
-  fi
+  local REPLY
+  _zpun_tty_apply -echo -icanon || return 0
+  typeset -g _ZPUN_TTY_SAVED=$REPLY
   typeset -g _ZPUN_INPUT_BUFFER=
 }
 
@@ -232,52 +228,22 @@ _zpun_input_capture_drain() {
 
 # _zpun_input_capture_end — final drain, push the captured bytes onto ZLE's
 # editor buffer with `print -z` so the user's typed-ahead input lands on the
-# next interactive prompt, and hand the tty restore to
-# _zpun_tty_restore_precmd. Idempotent — safe to call from a trap that may
-# also fire on the normal exit path.
+# next interactive prompt, and restore the tty. Idempotent — safe to call from
+# a trap that may also fire on the normal exit path.
 #
-# The restore is deferred because the tty is only ever restored at a prompt:
-# there the shell is in the foreground by definition and nothing else is
-# running, so it cannot clobber another program's mode. Ending the capture
-# from a trap, mid-function, or with a child still holding the terminal
-# never writes the tty. The one exception is _zpun_tty_release, called
-# right before upgraders run.
+# The tty is restored here rather than at the next prompt because there may be
+# no next prompt before something needs it: a script running `--now`, the next
+# command on the same line, an upgrader with questions of its own.
+# _zpun_tty_undo compares before it restores, so a mode another program set
+# while we held the terminal is left alone.
 _zpun_input_capture_end() {
   emulate -L zsh
   setopt local_options
   (( ${+_ZPUN_TTY_SAVED} )) || return 0
   _zpun_input_capture_drain
   [[ -n $_ZPUN_INPUT_BUFFER ]] && print -z -- "$_ZPUN_INPUT_BUFFER"
-  typeset -g _ZPUN_TTY_RESTORE=$_ZPUN_TTY_SAVED
-  precmd_functions=( _zpun_tty_restore_precmd ${precmd_functions:#_zpun_tty_restore_precmd} )
+  _zpun_tty_undo "$_ZPUN_TTY_SAVED"
   unset _ZPUN_TTY_SAVED _ZPUN_INPUT_BUFFER
-}
-
-# _zpun_tty_restore_precmd — one-shot precmd hook: restore the tty a capture
-# session left behind (compare-then-restore, see _zpun_tty_undo), then
-# deregister. Registered first in precmd_functions so later hooks (and any
-# prompt we present from _zpun_precmd_nag) start from the user's tty mode.
-_zpun_tty_restore_precmd() {
-  emulate -L zsh
-  setopt local_options
-  precmd_functions=( ${precmd_functions:#_zpun_tty_restore_precmd} )
-  (( ${+_ZPUN_TTY_RESTORE} )) || return 0
-  _zpun_tty_undo "$_ZPUN_TTY_RESTORE"
-  unset _ZPUN_TTY_RESTORE
-}
-
-# _zpun_tty_release — hand the terminal to child processes (upgraders: brew,
-# npm, …, whose own confirmation prompts need echo and line editing) by
-# flipping back only the flags the capture changed. The full restore still
-# happens at the next prompt. No-op when no capture restore is pending.
-_zpun_tty_release() {
-  emulate -L zsh
-  setopt local_options
-  (( ${+_ZPUN_TTY_RESTORE} )) || return 0
-  [[ -t 0 ]] || return 0
-  local undo=${${(@ps:\t:)_ZPUN_TTY_RESTORE}[3]}
-  [[ -n $undo ]] && stty ${=undo} 2>/dev/null
-  return 0
 }
 
 # _zpun_progress_emit <message…> — fan a progress event out to every hook
@@ -378,7 +344,7 @@ _zpun_ui_read_choice() {
   #    already in -echo -icanon. Drain any queued type-ahead into the shared
   #    buffer so it doesn't get consumed as the answer, then briefly enable
   #    echo so the user sees their keypress. Function-local EXIT trap puts
-  #    echo back off; the session's prompt-time restore handles the rest.
+  #    echo back off; _zpun_input_capture_end handles the rest.
   #
   # 2. Standalone (per-package prompt during upgrades, or background-mode
   #    precmd path): no capture session active, terminal is whatever the
@@ -467,13 +433,12 @@ _zpun_ui_prompt_and_upgrade() {
     choice=$REPLY
   fi
 
-  # End any active capture session: replay captured type-ahead onto the next
-  # ZLE prompt and schedule the tty restore for it. Upgraders (`brew
-  # upgrade`, `npm install -g`, …) run before that prompt, so hand them a
-  # cooked+echo terminal by flipping back the capture's own flags. Both are
-  # no-ops when no session is active (background-mode precmd).
+  # End any active capture session: restore the tty and replay captured
+  # type-ahead onto the next ZLE prompt. This comes before the upgraders
+  # (`brew upgrade`, `npm install -g`, …), which may ask questions and need
+  # echo and line editing. A no-op when no session is active (background-mode
+  # precmd).
   _zpun_input_capture_end
-  [[ $choice == [ys] ]] && _zpun_tty_release
 
   case $choice in
     y) _zpun_ui_upgrade_all "${lines[@]}" ;;

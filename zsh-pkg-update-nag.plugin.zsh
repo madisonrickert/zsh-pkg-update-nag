@@ -259,15 +259,15 @@ _zpun_main() {
   # iteration and bail out instead of charging ahead with the next package.
   typeset -g _ZPUN_INTERRUPTED=0
   # Safety net: if the user Ctrl-C's mid-scan or the shell exits during the
-  # check, end the capture (replays any buffered keystrokes and schedules the
-  # tty restore for the next prompt), clear the status line, release the
-  # lock, and refresh the stamp so we don't re-nag.
+  # check, end the capture (restores the tty and replays any buffered
+  # keystrokes), clear the status line, release the lock, and refresh the
+  # stamp so we don't re-nag.
   trap '_ZPUN_INTERRUPTED=1; _zpun_input_capture_end; _zpun_ui_status_clear; _zpun_rate_limit_release_lock; _zpun_rate_limit_stamp; trap - INT TERM EXIT' INT TERM EXIT
 
   # Capture spans the scan, so keys typed mid-scan neither echo over the
   # spinner nor get taken as the y/n/s answer. The long hold is safe: the
-  # tty is only restored at the next prompt, and only verbatim if nothing
-  # else changed it meanwhile (_zpun_tty_restore_precmd / _zpun_tty_undo).
+  # tty is restored verbatim only if nothing else changed it meanwhile
+  # (_zpun_tty_undo).
   _zpun_input_capture_begin
 
   local -a outdated

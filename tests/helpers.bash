@@ -98,3 +98,55 @@ EOF
     print -r -- \"\${out//\$'\\r'/}\"
   "
 }
+
+# run_plugin_tty <rc> [<wait-glob> <keys>]… — drive a real interactive zsh in
+# a pseudo-terminal, the way a person would. Its .zshrc sources the plugin
+# (without auto-running it), then runs <rc>. Prompts read "P1> ", "P2> ", …,
+# so a wait-glob can name the prompt it expects. For each pair: wait up to
+# 10 s for output matching <wait-glob>, then type <keys>. Prints the session's
+# output with CRs stripped. If a wait times out, prints TIMEOUT:<wait-glob>
+# last and returns 1. The final <keys> may be omitted.
+run_plugin_tty() {
+  local rc=$1; shift
+  cat > "$TMP_DIR/.zshrc" <<EOF_RC
+unset zle_bracketed_paste
+TMP_DIR='$TMP_DIR'
+integer _prompt_n=0
+_prompt_count() { (( ++_prompt_n )); PS1="P\${_prompt_n}> " }
+source '$ZPUN_PLUGIN_ROOT/zsh-pkg-update-nag.plugin.zsh'
+precmd_functions=( _prompt_count )
+$rc
+EOF_RC
+  local steps="" step
+  for step in "$@"; do steps+=" $(printf '%q' "$step")"; done
+  # -d skips the system-wide rc files, which differ between CI images.
+  run_plugin_zsh "
+    zmodload zsh/zpty zsh/zselect zsh/datetime
+    zpty -b _t 'zsh -d -i'
+    local out= seen= chunk= pat= keys=
+    float deadline
+    set -- $steps
+    while (( \$# )); do
+      pat=\$1 keys=\${2-}
+      shift; (( \$# )) && shift
+      deadline=\$(( EPOCHREALTIME + 10 ))
+      until [[ \$seen == *\${~pat}* ]]; do
+        if zpty -r -t _t chunk 2>/dev/null; then
+          seen+=\$chunk
+          continue
+        fi
+        if (( EPOCHREALTIME > deadline )); then
+          print -r -- \"\${\${:-\$out\$seen}//\$'\\r'/}\"
+          print -r -- \"TIMEOUT:\$pat\"
+          zpty -d _t
+          return 1
+        fi
+        zselect -t 5
+      done
+      out+=\$seen seen=
+      [[ -n \$keys ]] && zpty -w -n _t \"\$keys\"
+    done
+    zpty -d _t
+    print -r -- \"\${out//\$'\\r'/}\"
+  "
+}
