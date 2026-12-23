@@ -478,15 +478,20 @@ _zpun_main_deferred() {
     # Invariant: the pending file MUST exist when this subshell exits, so
     # _zpun_precmd_nag has a reliable "done" signal. The trap enforces that on
     # every exit path — signal, mid-scan crash, or silent failure of the mv
-    # below (e.g. read-only XDG_STATE_HOME, ENOSPC). The `[[ -e ]]` guard makes
-    # it a no-op when the happy path already wrote pending; that's why we
-    # don't clear the trap before exit.
+    # below (e.g. read-only XDG_STATE_HOME, ENOSPC). _published, not the file
+    # itself, says whether the happy path got there: our shell may already
+    # have consumed and removed the file, and writing "err" then would leave a
+    # false result behind.
+    #
+    # The lock is released here and nowhere else. A second release could
+    # remove the lock of another shell that took it in between.
     #
     # zsh signal traps resume execution after they run, so INT/TERM must
     # `exit` explicitly; that in turn fires the EXIT trap. HUP is ignored:
     # if the terminal closes mid-scan, the scan finishes, and its result
     # becomes a leftover the next shell adopts.
-    trap '_zpun_rate_limit_release_lock; [[ -e "$_pending" ]] || print -r -- "err" > "$_pending"; rm -f "$_tmp"' EXIT
+    integer _published=0
+    trap '_zpun_rate_limit_release_lock; (( _published )) || [[ -e "$_pending" ]] || print -r -- "err" > "$_pending"; rm -f "$_tmp"' EXIT
     trap 'exit 1' INT TERM
     trap '' HUP
 
@@ -497,10 +502,9 @@ _zpun_main_deferred() {
     else
       print -r -- "ok" > "$_tmp"
     fi
-    mv "$_tmp" "$_pending"
+    mv "$_tmp" "$_pending" && _published=1
 
     _zpun_rate_limit_stamp
-    _zpun_rate_limit_release_lock
   ) 2>>"$(_zpun_debug_log_path)" &!
 
   typeset -g _ZPUN_PRECMD_ANNOUNCED=1

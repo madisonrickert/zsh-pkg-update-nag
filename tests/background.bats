@@ -96,10 +96,66 @@ _WAIT_STAMP='
       _zpun_should_run() { return 0 }
       _zpun_main_deferred
       ${_WAIT_PENDING}
+      # Released after the result is published, so allow it a moment.
+      integer _l=0
+      while [[ -d \$(_zpun_rate_limit_lock_path) ]] && (( _l++ < 50 )); do sleep 0.1; done
       _zpun_rate_limit_acquire_lock && echo LOCK_FREE || echo LOCK_HELD
     "
   [ "$status" -eq 0 ]
   [[ "$output" == *"LOCK_FREE"* ]]
+}
+
+# ---------------------------------------------------------------------------
+# Background subshell: teardown after the result is published. A shell can
+# consume the result, and another can start its own scan, before the worker
+# has finished exiting.
+# ---------------------------------------------------------------------------
+
+# _WAIT_WORKER — zsh snippet: wait (up to 5 s) for the scan launched last to exit.
+_WAIT_WORKER='
+  integer _w=0
+  while kill -0 $! 2>/dev/null && (( _w++ < 50 )); do sleep 0.1; done
+'
+
+@test "background scan: a consumed result does not come back as err" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    local dir=\$(_zpun_state_dir)
+    # Runs right after the result is published: hold the worker there.
+    _zpun_rate_limit_stamp() {
+      while [[ ! -e \$dir/go ]]; do sleep 0.05; done
+    }
+    _zpun_main_deferred
+    ${_WAIT_PENDING}
+    rm \$_p
+    touch \$dir/go
+    ${_WAIT_WORKER}
+    [[ -e \$_p ]] && echo \"CAME_BACK:\$(<\$_p)\" || echo STAYED_GONE
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"STAYED_GONE"* ]] || return 1
+}
+
+@test "background scan: a finishing worker leaves another shell's lock alone" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    local dir=\$(_zpun_state_dir)
+    functions -c _zpun_rate_limit_release_lock _real_release
+    # Another shell takes the lock the moment it is free.
+    _zpun_rate_limit_release_lock() {
+      _real_release
+      [[ -e \$dir/retaken ]] && return
+      touch \$dir/retaken
+      _zpun_rate_limit_acquire_lock
+    }
+    _zpun_main_deferred
+    ${_WAIT_WORKER}
+    [[ -e \$dir/retaken ]] && echo RETAKEN
+    [[ -d \$(_zpun_rate_limit_lock_path) ]] && echo LOCK_HELD || echo LOCK_STOLEN
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RETAKEN"* ]] || return 1
+  [[ "$output" == *"LOCK_HELD"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
