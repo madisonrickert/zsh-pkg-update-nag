@@ -771,7 +771,7 @@ _WAIT_WORKER='
     mkdir -p \${pending:h}
     print -r -- \$'brew\tgh\t2.60.0\t2.62.0' > \$pending
     typeset -g _ZPUN_PRECMD_ANNOUNCED=1
-    typeset -g _ZPUN_P10K_DEFERRED=\$HISTCMD
+    typeset -g _ZPUN_P10K_DEFERRED=1 _ZPUN_AT_STARTUP=1
     POWERLEVEL9K_INSTANT_PROMPT=quiet
     _zpun_precmd_nag <<< 'n'
   "
@@ -787,11 +787,15 @@ _WAIT_WORKER='
     mkdir -p \${pending:h}
     print -r -- \$'brew\tgh\t2.60.0\t2.62.0' > \$pending
     typeset -g _ZPUN_PRECMD_ANNOUNCED=1
-    typeset -g _ZPUN_P10K_DEFERRED=\$(( HISTCMD - 1 ))
+    typeset -g _ZPUN_P10K_DEFERRED=1 _ZPUN_AT_STARTUP=1
+    preexec_functions=( _zpun_preexec_mark )
+    _zpun_preexec_mark 'some command'
+    print -r -- \"preexec=[\${preexec_functions[*]}]\"
     POWERLEVEL9K_INSTANT_PROMPT=quiet
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
+  [[ "$output" == *"preexec=[]"* ]] || return 1
   [[ "$output" == *"gh"* ]]
   [[ "$output" == *"to upgrade"* ]]
   [[ "$output" != *"Update all"* ]]

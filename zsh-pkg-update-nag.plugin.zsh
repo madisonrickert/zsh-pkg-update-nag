@@ -303,6 +303,16 @@ _zpun_p10k_instant_prompt_active() {
   esac
 }
 
+# _zpun_preexec_mark — one-shot preexec hook, registered only when p10k makes
+# _zpun_precmd_nag wait a prompt: the user has now run a command, so results
+# may no longer block on the interactive prompt.
+_zpun_preexec_mark() {
+  emulate -L zsh
+  setopt local_options
+  unset _ZPUN_AT_STARTUP
+  preexec_functions=( ${preexec_functions:#_zpun_preexec_mark} )
+}
+
 # _zpun_precmd_nag — one-shot precmd hook registered by _zpun_main_deferred.
 #
 # Pending file format (written atomically by the background subshell):
@@ -319,11 +329,13 @@ _zpun_p10k_instant_prompt_active() {
 # It drives the one-shot "(checking…)" notice, leftover delivery, and the
 # p10k deferral below, all of which matter only on the first invocation.
 #
-# session_start is narrower: "the user has not run a command yet", the one
-# moment a blocking prompt is acceptable. Any later arrival may come the
+# session_start is narrower: the first call, in a shell whose startup files
+# loaded us, before the user has run a command (_ZPUN_AT_STARTUP). That is the
+# one moment a blocking prompt is acceptable. Any later arrival may come the
 # instant the user returns from a foreground app, when a single-key read
 # would steal the leading ESC byte of their key sequences, so it gets a
-# non-blocking notice instead.
+# non-blocking notice instead. So does a plugin manager that loads us late:
+# the user may already be typing.
 _zpun_precmd_nag() {
   emulate -L zsh
   setopt local_options
@@ -336,22 +348,22 @@ _zpun_precmd_nag() {
   # source ~/.p10k.zsh after loading plugins). By the second call p10k has
   # finalized regardless of order. The first-call sentinel survives the
   # deferral so leftovers and our own results are still delivered on the
-  # second call. That call follows the user's first command line, though,
-  # so it only counts as session start if that line added no history event
-  # (a bare Enter); _ZPUN_P10K_DEFERRED records $HISTCMD to tell.
+  # second call. That call follows the user's first command line, though, so
+  # it only counts as session start if that was a bare Enter; a one-shot
+  # preexec hook tells, since zsh runs those only for real commands.
   if (( ${+_ZPUN_PRECMD_ANNOUNCED} && ! ${+_ZPUN_P10K_DEFERRED} )) \
       && _zpun_p10k_instant_prompt_active; then
-    typeset -g _ZPUN_P10K_DEFERRED=$HISTCMD
+    typeset -g _ZPUN_P10K_DEFERRED=1
+    preexec_functions=( ${preexec_functions:#_zpun_preexec_mark} _zpun_preexec_mark )
     return 0
   fi
 
   local first_call=0 session_start=0
   if (( ${+_ZPUN_PRECMD_ANNOUNCED} )); then
     first_call=1
-    if (( ! ${+_ZPUN_P10K_DEFERRED} )) || [[ $_ZPUN_P10K_DEFERRED == "$HISTCMD" ]]; then
-      session_start=1
-    fi
-    unset _ZPUN_PRECMD_ANNOUNCED _ZPUN_P10K_DEFERRED
+    (( ${+_ZPUN_AT_STARTUP} )) && session_start=1
+    unset _ZPUN_PRECMD_ANNOUNCED _ZPUN_P10K_DEFERRED _ZPUN_AT_STARTUP
+    preexec_functions=( ${preexec_functions:#_zpun_preexec_mark} )
   fi
 
   # Leftover pending files from shells that died before consuming their
@@ -448,6 +460,15 @@ _zpun_main_deferred() {
 
   _zpun_should_run || return 0
   _zpun_config_load
+  # Were we loaded by the shell's startup files? The context starts with
+  # "file" there however deep the plugin manager nests its loading, with
+  # "shfunc" in a hook (deferred loading), and with "toplevel" when typed.
+  # Set before any return below, so no earlier load's answer lingers.
+  if [[ $ZSH_EVAL_CONTEXT == file* ]]; then
+    typeset -g _ZPUN_AT_STARTUP=1
+  else
+    unset _ZPUN_AT_STARTUP
+  fi
   # Pending is per-shell (pending.$$): scan results belong to the shell that
   # spawned them, so no other window's precmd can consume them there — the
   # old shared "pending_updates" file is what let a presentation (and its

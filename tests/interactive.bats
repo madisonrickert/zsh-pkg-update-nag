@@ -159,3 +159,103 @@ _zpun_dispatch" \
   [[ "$output" == *"gh"*"to upgrade"* ]] || return 1
   [[ "$output" == *"SCANS=1"* ]] || return 1
 }
+
+# ---------------------------------------------------------------------------
+# The blocking prompt belongs to a session that is just starting: the plugin
+# was loaded by the startup files and no command has run. Anything else gets
+# the notice, which never reads the keyboard.
+# ---------------------------------------------------------------------------
+
+# _DISPATCH_READY — rc text: start the scan and wait for its result, so it is
+# there before the next prompt.
+_DISPATCH_READY='
+_dispatch_ready() {
+  _zpun_dispatch
+  while [[ ! -e $(_zpun_pending_path) ]]; do sleep 0.05; done
+}
+'
+
+_assert_notice() {
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gh"*"to upgrade"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
+}
+
+@test "session start: results ready at the first prompt get the prompt" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+_dispatch_ready" \
+    'Update all*›' n \
+    'P1> '
+  [ "$status" -eq 0 ]
+}
+
+@test "session start: results landing after the first prompt get the notice" {
+  run run_plugin_tty "$_STUBS
+_zpun_collect_outdated() {
+  while [[ ! -e \$TMP_DIR/go ]]; do sleep 0.05; done
+  print -r -- \$'brew\tgh\t1\t2'
+}
+_zpun_dispatch
+_go() { touch \$TMP_DIR/go }
+precmd_functions+=( _go )   # after the plugin's own hook
+_await_result() { while [[ ! -e \$(_zpun_pending_path) ]]; do sleep 0.05; done }
+zle -N _await_result
+bindkey '^T' _await_result" \
+    'P1> ' $'\024\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}
+
+@test "p10k: bare Enter first still gets the prompt" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+POWERLEVEL9K_INSTANT_PROMPT=quiet
+_dispatch_ready" \
+    'P1> ' $'\n' \
+    'Update all*›' n \
+    'P2> '
+  [ "$status" -eq 0 ]
+}
+
+@test "p10k: a first command that repeats history gets the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+POWERLEVEL9K_INSTANT_PROMPT=quiet
+setopt hist_ignore_dups
+print -s true
+_dispatch_ready" \
+    'P1> ' $'true\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}
+
+# Plugin managers that defer loading run it from a hook, after the first prompt.
+_LOAD_FROM_HOOK='
+_late() {
+  precmd_functions=( ${precmd_functions:#_late} )
+  _dispatch_ready
+}
+precmd_functions+=( _late )
+'
+
+@test "loaded late from a hook: the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY$_LOAD_FROM_HOOK" \
+    'P1> ' $'\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}
+
+@test "loaded late from a hook under p10k: the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY$_LOAD_FROM_HOOK
+POWERLEVEL9K_INSTANT_PROMPT=quiet" \
+    'P1> ' $'\n' \
+    'P2> ' $'\n' \
+    '(P3> |Update all)'
+  _assert_notice
+}
+
+@test "sourced by hand mid-session: the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+print -r -- _dispatch_ready > \$TMP_DIR/late.zsh" \
+    'P1> ' $'source $TMP_DIR/late.zsh\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}
