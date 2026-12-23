@@ -361,17 +361,94 @@ _zpun_retire_older_results() {
     _ZPUN_AT_STARTUP _ZPUN_SCAN_IN_FLIGHT
 }
 
-# _zpun_main — orchestrate guard → rate-limit → collect → prompt → stamp.
+# _zpun_wait_for_own_scan — if this shell's background scan is still running,
+# wait for it. Returns 0 with its rows in `reply` (none: up to date), leaving
+# the input capture open for the prompt that follows; 1 if there was no scan or
+# it failed; 130 on Ctrl-C, which ends the wait but not the scan.
+#
+# The lock belongs to the scan, but this shell holds the same token (see
+# _zpun_rate_limit_acquire_lock), so nothing here may release it.
+_zpun_wait_for_own_scan() {
+  emulate -L zsh
+  setopt local_options
+
+  local pending=$(_zpun_pending_path) REPLY content
+  _zpun_own_scan_pid "${pending:h}" || return 1
+  integer pid=$REPLY stopped=0
+
+  trap 'stopped=1' INT TERM
+  _zpun_input_capture_begin
+  _zpun_ui_status "Waiting for the check already running…"
+  # The scan removes its scan file last, once its result is in place.
+  while (( ! stopped )) && [[ -e ${pending:h}/scan.$$ ]] && kill -0 $pid 2>/dev/null; do
+    sleep 0.1
+  done
+  _zpun_ui_status_clear
+
+  if (( ! stopped )); then
+    content=$(<"$pending") 2>/dev/null
+    case ${content%%$'\n'*} in
+      ok)     reply=() ; return 0 ;;
+      err|'') ;;
+      *)      reply=( ${(f)content} ) ; return 0 ;;
+    esac
+  fi
+  _zpun_input_capture_end
+  (( stopped )) && return 130
+  return 1
+}
+
+# _zpun_explain_lock — say why --now could not take the lock.
+_zpun_explain_lock() {
+  emulate -L zsh
+  setopt local_options
+
+  local lock=$(_zpun_rate_limit_lock_path)
+  if [[ ! -w ${lock:h} ]]; then
+    _zpun_ui_error "zsh-pkg-update-nag: can't write to ${lock:h}, so no check was run."
+  elif [[ -n ${_ZPUN_LOCK_TOKEN-} && -e $lock/owner.$_ZPUN_LOCK_TOKEN ]]; then
+    _zpun_ui_info "An earlier run in this shell hasn't finished. If you paused it with Ctrl-Z, fg continues it."
+  else
+    _zpun_ui_info "Another shell is checking for or installing updates. Try again when it's done."
+  fi
+}
+
+# _zpun_main [now] — orchestrate guard → rate-limit → collect → prompt → stamp.
+# With `now` (someone typed --now), every way of ending without a prompt says
+# why. Without it this may be running at startup, where it has to stay silent:
+# output there breaks p10k's instant prompt.
 _zpun_main() {
   emulate -L zsh
   setopt local_options
 
-  _zpun_should_run || return 0
+  local -a outdated reply
+  integer now=0 have_results=0 rc=0
+  [[ ${1:-} == now ]] && now=1
+
+  if ! _zpun_should_run; then
+    (( now )) && _zpun_ui_info "Update checks are turned off (ZSH_PKG_UPDATE_NAG_DISABLE=1)."
+    return 0
+  fi
   _zpun_config_load
 
   _zpun_rate_limit_is_due || return 0
 
-  _zpun_rate_limit_acquire_lock || return 0
+  if (( now )); then
+    _zpun_wait_for_own_scan
+    rc=$?
+    if (( rc == 130 )); then
+      _zpun_ui_info "Stopped (Ctrl-C)."
+      return 0
+    elif (( rc == 0 )); then
+      outdated=( "${reply[@]}" )
+      have_results=1
+    fi
+  fi
+
+  if (( ! have_results )) && ! _zpun_rate_limit_acquire_lock; then
+    (( now )) && _zpun_explain_lock
+    return 0
+  fi
   # _ZPUN_INTERRUPTED is the trap → upgrade-loop signal: a Ctrl-C between
   # upgrades fires the trap (which cleans up state and disarms itself),
   # but control returns to the next loop iteration unless we explicitly
@@ -392,8 +469,7 @@ _zpun_main() {
   # (_zpun_tty_undo).
   _zpun_input_capture_begin
 
-  local -a outdated
-  outdated=( ${(f)"$(_zpun_collect_outdated)"} )
+  (( have_results )) || outdated=( ${(f)"$(_zpun_collect_outdated)"} )
 
   if (( _ZPUN_INTERRUPTED )); then
     # Whatever was collected so far is partial, and there is no prompt to
@@ -410,6 +486,7 @@ _zpun_main() {
       _zpun_ui_present "${outdated[@]}"
     else
       _zpun_input_capture_end
+      (( now )) && _zpun_ui_info "All packages up to date."
     fi
   fi
 
@@ -705,7 +782,7 @@ zsh-pkg-update-nag() {
       # ZSH_PKG_UPDATE_NAG_FORCE rather than a mode override (which the config
       # reload in _zpun_main would clobber); see _zpun_ui_present for why the
       # dispatch keys off FORCE.
-      ZSH_PKG_UPDATE_NAG_FORCE=1 _zpun_main
+      ZSH_PKG_UPDATE_NAG_FORCE=1 _zpun_main now
       ;;
     --help|-h|help|'')
       print -r -- "Usage: zsh-pkg-update-nag [--now | --check-env | --help]"

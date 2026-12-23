@@ -687,7 +687,7 @@ _zpun_collect_outdated() {
 }
 _zpun_dispatch" \
     'P1> ' $'exec zsh -d -i\n' \
-    'P1> ' $'touch $TMP_DIR/go; while [[ -e $(_zpun_state_dir)/scan.$$ ]]; do sleep 0.05; done\n' \
+    'P1> ' $'touch $TMP_DIR/go; sleep 1\n' \
     'P2> ' $'print SCANS=$(grep -c . $TMP_DIR/scans)\n' \
     'SCANS=[0-9]'
   [ "$status" -eq 0 ]
@@ -877,4 +877,129 @@ _zpun_collect_outdated() { print -r -- \$'npm\tfoo\t1.0.0\t1.1.0' }" \
     'CHECKING' $'\003' \
     'P2> '
   _assert_stopped
+}
+
+# ---------------------------------------------------------------------------
+# --now always says something
+# ---------------------------------------------------------------------------
+
+# _BG_SCAN — rc text: a background scan that runs until $TMP_DIR/go exists,
+# and counts how often a scan started. A scan by --now itself doesn't wait.
+_BG_SCAN='
+_zpun_collect_outdated() {
+  print x >> $TMP_DIR/scans
+  integer n=0
+  while [[ ! -e $TMP_DIR/go ]] && (( n++ < 200 )); do sleep 0.05; done
+  _results
+}
+_results() { [[ -n $NOTHING ]] || print -r -- $'\''brew\tgh\t1\t2'\'' }
+_zpun_ui_status() { print -u2 -r -- "STATUS:$*" }
+_zpun_dispatch
+while [[ ! -e $TMP_DIR/scans ]]; do sleep 0.05; done
+_when() {   # _when <file> <command…>: run it once the file exists, or give up
+  integer n=0
+  while [[ ! -e $TMP_DIR/$1 ]] && (( n++ < 200 )); do sleep 0.05; done
+  shift; [[ -d $TMP_DIR ]] && sleep 0.3 && "$@"
+}
+_when waiting touch $TMP_DIR/go &!
+'
+
+@test "--now during this shell's own scan waits for it, then prompts" {
+  run run_plugin_tty "$_STUBS$_BG_SCAN" \
+    'P1> ' $'touch $TMP_DIR/waiting; zsh-pkg-update-nag --now; st\n' \
+    'STATUS:Waiting*Update all*›' y \
+    'TTY(OK|BAD)*P2> ' $'\n' \
+    'P3> '
+  _assert_listed_once
+  [[ "$output" == *"UPGRADED:gh"*"TTYOK"* ]] || return 1
+  [ "$(wc -l < "$TMP_DIR/scans")" -eq 1 ]
+}
+
+@test "--now during this shell's own scan that finds nothing says so, once" {
+  run run_plugin_tty "NOTHING=1
+$_STUBS$_BG_SCAN" \
+    'P1> ' $'touch $TMP_DIR/waiting; zsh-pkg-update-nag --now\n' \
+    'P2> ' $'\n' \
+    'P3> '
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'All packages up to date\.' <<< "$output")" -eq 1 ]
+}
+
+@test "--now scans itself if the scan it waited for failed" {
+  # Kill the worker from outside while --now is waiting for it.
+  run run_plugin_tty "$_STUBS$_BG_SCAN
+_kill_scan() { kill -TERM \$(<\$(_zpun_state_dir)/scan.\$\$); touch \$TMP_DIR/go }
+_when killit _kill_scan &!" \
+    'P1> ' $'touch $TMP_DIR/killit; zsh-pkg-update-nag --now\n' \
+    'STATUS:Waiting*Update all*›' n \
+    'P2> '
+  _assert_listed_once
+}
+
+@test "Ctrl-C while --now waits: the scan keeps its lock and still delivers" {
+  run run_plugin_tty "$_STUBS$_BG_SCAN" \
+    'P1> ' $'zsh-pkg-update-nag --now; st\n' \
+    'STATUS:Waiting' $'\003' \
+    'Stopped*TTY(OK|BAD)*P2> ' $'ls $(_zpun_state_dir)/lock.d; touch $TMP_DIR/go; sleep 1\n' \
+    'owner.*P3> '
+  _assert_listed_once
+  [[ "$output" == *"TTYOK"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
+}
+
+@test "--now while another shell holds the lock says so" {
+  run run_plugin_tty "$_STUBS
+mkdir -p \$(_zpun_state_dir)/lock.d
+: > \$(_zpun_state_dir)/lock.d/owner.other" \
+    'P1> ' $'zsh-pkg-update-nag --now; st\n' \
+    'TTY(OK|BAD)'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Another shell is checking for or installing updates."*"TTYOK"* ]] || return 1
+  [[ "$output" != *"available"* ]] || return 1
+}
+
+@test "--now while this shell's run is paused with Ctrl-Z points at fg" {
+  _brew_slow
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\032' \
+    'P2> ' $'zsh-pkg-update-nag --now\n' \
+    'fg*P3> ' $'fg\n' \
+    'P4> '
+  _assert_carried_on
+  [[ "$output" == *"earlier run in this shell"* ]] || return 1
+}
+
+@test "--now with nothing to update says so" {
+  run run_plugin_tty "_zpun_collect_outdated() { : }" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'All packages up to date\.' <<< "$output")" -eq 1 ]
+}
+
+@test "--now when turned off by ZSH_PKG_UPDATE_NAG_DISABLE says so" {
+  run run_plugin_zsh "ZSH_PKG_UPDATE_NAG_DISABLE=1 zsh-pkg-update-nag --now"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ZSH_PKG_UPDATE_NAG_DISABLE=1"* ]] || return 1
+}
+
+@test "--now when the state directory can't be written says so" {
+  run run_plugin_zsh "XDG_STATE_HOME=/dev/null zsh-pkg-update-nag --now"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"can't write to /dev/null/zsh-pkg-update-nag"* ]] || return 1
+}
+
+# Output at startup would break p10k's instant prompt.
+@test "the synchronous startup check stays silent when it has nothing to show" {
+  local setup
+  for setup in ':' 'mkdir -p $(_zpun_state_dir)/lock.d' 'export ZSH_PKG_UPDATE_NAG_DISABLE=1'; do
+    run run_plugin_pty "_zpun_should_run() { [[ \${ZSH_PKG_UPDATE_NAG_DISABLE:-0} != 1 ]] }
+_zpun_collect_outdated() { : }
+$setup
+ZSH_PKG_UPDATE_NAG_BACKGROUND=0 _zpun_dispatch"
+    [ "$status" -eq 0 ]
+    [ "$(tr -d '\n' <<< "$output")" = PTY_DONE ] || { echo "$setup: $output"; return 1; }
+  done
 }

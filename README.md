@@ -30,7 +30,7 @@ Ctrl-Z during an upgrade pauses the run. `fg` finishes that upgrade and carries 
 
 Your answer can come long after the scan. So right before installing an npm, pnpm, bun or uv package, the plugin checks which version is installed now, and skips the package if that changed (`foo is now 1.2.0, skipped`). It also skips a package you've removed since, or one whose installed version it can't read. This reads each manager's local list, with no network calls: about 0.2 to 0.4 s per npm package, and under 0.1 s for the others. Homebrew, RubyGems and cargo don't need it, because accepting an old offer there can't replace a newer version with an older one.
 
-Scans run in the background and often finish after your first prompt. When that happens you get the same list as a notice instead, and `zsh-pkg-update-nag --now` brings up the prompt.
+Scans run in the background and often finish after your first prompt. When that happens you get the same list as a notice instead, and `zsh-pkg-update-nag --now` brings up the prompt. If you run `--now` while that scan is still going, it waits for the results and then prompts; Ctrl-C stops the wait, not the scan.
 
 Supports **Homebrew** (formulae and casks), **npm (global)**, **pnpm (global)**, **bun (global)**, **uv tools**, **RubyGems**, and **cargo** (via [`cargo-update`](https://crates.io/crates/cargo-update)). Each manager is independently configurable as `all`, `off`, or an explicit allowlist.
 
@@ -358,6 +358,8 @@ The check is skipped on purpose in any of these cases:
 - SSH sessions, unless `ZSH_PKG_UPDATE_NAG_SSH=1`.
 - Within the rate-limit window.
 - Another shell is mid-check (file-lock held).
+
+`--now` ignores all of these except the last, and tells you when another shell is in the way. Only `ZSH_PKG_UPDATE_NAG_DISABLE=1` turns it off.
 
 If you expect a check and it's not running:
 
