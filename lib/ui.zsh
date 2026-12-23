@@ -371,6 +371,21 @@ _zpun_ui_read_choice() {
     fi
   fi
 
+  # Under _zpun_main a Ctrl-C has to end the whole run, but zsh resumes an
+  # interrupted `read` once an outer function's trap has run, and the next key
+  # would then be taken as the answer. A trap local to this function can return
+  # from it instead. The flag check covers an INT taken inside a helper above:
+  # that one only returned from the helper. (With no _zpun_main around us, as
+  # in the precmd path, the default INT handling already aborts everything.)
+  if (( ${+_ZPUN_INTERRUPTED} )); then
+    trap '_ZPUN_INTERRUPTED=1; REPLY=n; print >&2; return 130' INT
+    if (( _ZPUN_INTERRUPTED )); then
+      print >&2
+      REPLY=n
+      return 0
+    fi
+  fi
+
   # read -k 1 reads a single keypress; -u 0 forces stdin.
   if ! read -k 1 -u 0 key; then
     # EOF (Ctrl-D, closed stdin) or an interrupted read must DECLINE, not
@@ -385,6 +400,10 @@ _zpun_ui_read_choice() {
     return 0
   fi
   print >&2
+  if (( ${_ZPUN_INTERRUPTED:-0} )); then
+    REPLY=n
+    return 0
+  fi
 
   if [[ -z $key || $key == $'\n' || $key == $'\r' ]]; then
     key=$default
@@ -442,9 +461,15 @@ _zpun_ui_prompt_and_upgrade() {
 
   case $choice in
     y) _zpun_ui_upgrade_all "${lines[@]}" ;;
-    # Config global, set by _zpun_config_load.
-    # shuck: disable=C006
-    n) _zpun_ui_info "Skipped. Next check in ${zsh_pkg_update_nag_interval_hours}h." ;;
+    n)
+      if (( ${_ZPUN_INTERRUPTED:-0} )); then
+        _zpun_ui_info "Stopped (Ctrl-C)."
+      else
+        # Config global, set by _zpun_config_load.
+        # shuck: disable=C006
+        _zpun_ui_info "Skipped. Next check in ${zsh_pkg_update_nag_interval_hours}h."
+      fi
+      ;;
     s) _zpun_ui_upgrade_individually "${lines[@]}" ;;
   esac
 }
@@ -536,10 +561,10 @@ _zpun_ui_upgrade_all() {
 
   local line manager pkg ver
   for line in "$@"; do
-    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     manager=${${(s:	:)line}[1]}
     pkg=${${(s:	:)line}[2]}
     ver=${${(s:	:)line}[4]}
+    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     _zpun_run_upgrade "$manager" "$pkg" "$ver" || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
   done
   _zpun_ui_ok "Done."
@@ -559,6 +584,7 @@ _zpun_ui_upgrade_individually() {
 
     _zpun_ui_read_choice "update ${manager} ${pkg} ${cur} → ${lat}? [Y/n]" "yn" "y"
     choice=$REPLY
+    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     if [[ $choice == y ]]; then
       _zpun_run_upgrade "$manager" "$pkg" "$lat" || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
     fi

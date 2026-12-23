@@ -75,3 +75,49 @@ _zpun_run_upgrade() { st }" \
     'TYPEDAHEAD'
   [ "$status" -eq 0 ]
 }
+
+# ---------------------------------------------------------------------------
+# Ctrl-C at a prompt means no, to this question and every later one
+# ---------------------------------------------------------------------------
+
+@test "Ctrl-C at the per-package prompt, then Enter, upgrades nothing" {
+  run run_plugin_tty "$_STUBS" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update brew*\]' $'\003' \
+    '(P2> |update npm*\])' $'\n' \
+    'P3> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADED"* ]] || return 1
+}
+
+@test "Ctrl-C at [Y/n/s] stops" {
+  run run_plugin_tty "$_STUBS" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"Skipped"* ]] || return 1
+  [[ "$output" != *"UPGRADED"* ]] || return 1
+}
+
+# A trap's `return` only leaves the function the signal landed in, so a
+# Ctrl-C inside a helper resumes its caller, which must not then read a key.
+@test "Ctrl-C inside a helper of the per-package prompt still stops" {
+  run run_plugin_tty "$_STUBS
+functions -c _zpun_tty_apply _real_tty_apply
+_zpun_tty_apply() {
+  _real_tty_apply \"\$@\"
+  local rc=\$?
+  [[ \"\$*\" == '-icanon echo' ]] && kill -INT \$\$
+  return \$rc
+}" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADED"* ]] || return 1
+}

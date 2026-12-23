@@ -255,8 +255,9 @@ _zpun_main() {
   # _ZPUN_INTERRUPTED is the trap → upgrade-loop signal: a Ctrl-C that hits
   # mid-upgrade fires the trap (which cleans up state and disarms itself),
   # but control returns to the next loop iteration unless we explicitly
-  # check. The upgrade loops in lib/ui.zsh test this flag at the top of each
-  # iteration and bail out instead of charging ahead with the next package.
+  # check. The upgrade loops in lib/ui.zsh test this flag before each upgrade and
+  # bail out instead of charging ahead with the next package. The prompts
+  # there set it themselves (see _zpun_ui_read_choice).
   typeset -g _ZPUN_INTERRUPTED=0
   # Safety net: if the user Ctrl-C's mid-scan or the shell exits during the
   # check, end the capture (restores the tty and replays any buffered
