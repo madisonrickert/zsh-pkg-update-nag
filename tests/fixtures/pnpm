@@ -3,6 +3,8 @@
 #
 #   default — emit two outdated rows (rollup, vite) in --format json
 #   empty   — emit `{}` (no outdated globals)
+#   older   — mix real upgrades with rows whose latest is older than current.
+#             Real pnpm (8 to 12) omits those; this guards against a change.
 #   fail    — exit non-zero with an error message on stderr (network or
 #             environment failure simulation)
 
@@ -16,6 +18,12 @@ case "$1" in
       fail)
         echo "pnpm fixture: simulated failure" >&2
         exit 2
+        ;;
+      older)
+        cat <<'OUT'
+{"typescript":{"current":"7.1.2","latest":"7.0.2","wanted":"7.1.2"},"next-tool":{"current":"7.2.0-dev.20261205.1","latest":"7.0.2","wanted":"7.2.0-dev.20261205.1"},"rc-tool":{"current":"2.0.0-rc.1","latest":"2.0.0","wanted":"2.0.0-rc.1"},"is-number":{"current":"6.0.0","latest":"7.0.0","wanted":"6.0.0"}}
+OUT
+        exit 1
         ;;
       *)
         # `pnpm outdated` exits non-zero when anything is outdated — that's

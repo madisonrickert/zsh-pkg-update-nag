@@ -90,6 +90,29 @@ teardown() { teardown_env ; }
   [ "$output" = $'bun\tsemver\t7.5.0\t7.6.0' ]
 }
 
+@test "collect drops npm and pnpm downgrades but keeps their upgrades" {
+  # Min-age is off, so each provider has to load the comparison itself.
+  local others="zsh_pkg_update_nag_brew=off zsh_pkg_update_nag_bun=off zsh_pkg_update_nag_uv=off zsh_pkg_update_nag_gem=off zsh_pkg_update_nag_cargo=off"
+  ZPUN_FIXTURE_NPM=older run run_plugin_zsh "export $others zsh_pkg_update_nag_pnpm=off; _zpun_collect_outdated"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'npm\trc-tool\t2.0.0-rc.1\t2.0.0\nnpm\tis-number\t6.0.0\t7.0.0' ]
+  ZPUN_FIXTURE_PNPM=older run run_plugin_zsh "export $others zsh_pkg_update_nag_npm=off; _zpun_collect_outdated"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'pnpm\trc-tool\t2.0.0-rc.1\t2.0.0\npnpm\tis-number\t6.0.0\t7.0.0' ]
+}
+
+@test "a repeat scan from the version cache matches the first" {
+  # typescript 5.5.0 is too new, so 5.4.5 is offered in its place.
+  only_npm="export zsh_pkg_update_nag_brew=off zsh_pkg_update_nag_pnpm=off zsh_pkg_update_nag_bun=off zsh_pkg_update_nag_uv=off zsh_pkg_update_nag_gem=off zsh_pkg_update_nag_cargo=off"
+  scan="$only_npm; zsh_pkg_update_nag_min_age=7; _zpun_collect_outdated"
+  run run_plugin_zsh "$scan"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'npm\ttypescript\t5.4.0\t5.4.5' ]
+  ZPUN_FIXTURE_NPM_VERSIONS=fail run run_plugin_zsh "$scan"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'npm\ttypescript\t5.4.0\t5.4.5' ]
+}
+
 @test "min-age threshold drops fresh updates from the aggregated output" {
   # ZPUN_FIXTURE_NPM_AGE=fresh + ZPUN_FIXTURE_CURL=fresh make every age-lookup
   # return "now"; with global threshold = ~3 years (in days), every row should

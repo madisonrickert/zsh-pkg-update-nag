@@ -39,3 +39,24 @@ teardown() { teardown_env ; }
   [ "$status" -eq 0 ]
   [[ "$output" == *$'20.0.0\t1577000000\tstable'* ]]
 }
+
+@test "versions cache: get returns one line per row" {
+  run run_plugin_zsh "
+    _zpun_min_age_versions_cache_put uv ruff \$'0.6.4\t1577000000\tstable' \$'0.6.2\t1576500000\tyanked' \$'0.6.0\t1576000000\tstable'
+    _zpun_min_age_versions_cache_get uv ruff
+  "
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = $'0.6.4\t1577000000\tstable' ]
+  [ "${lines[1]}" = $'0.6.2\t1576500000\tyanked' ]
+  [ "${lines[2]}" = $'0.6.0\t1576000000\tstable' ]
+}
+
+@test "versions cache: a single-row list reads back as one row" {
+  run run_plugin_zsh "
+    _zpun_min_age_versions_cache_put uv ruff \$'0.6.4\t1577000000\tstable'
+    _zpun_min_age_versions_cache_get uv ruff
+  "
+  [ "$status" -eq 0 ]
+  [ "$output" = $'0.6.4\t1577000000\tstable' ]
+}

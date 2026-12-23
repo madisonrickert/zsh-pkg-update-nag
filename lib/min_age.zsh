@@ -252,7 +252,8 @@ _zpun_min_age_versions_cache_get() {
   (( now - fetched_at < ttl )) || return 1
 
   (( ${#lines} >= 2 )) || return 0
-  print -rl -- "${lines[2,-1]}"
+  # (@) keeps the rows separate: a quoted slice joins them into one line.
+  print -rl -- "${(@)lines[2,-1]}"
   return 0
 }
 
@@ -474,6 +475,21 @@ _zpun_version_compare_reply() {
   if [[ $a != *-* ]]; then REPLY=1; return 0; fi
   if [[ $b != *-* ]]; then REPLY=-1; return 0; fi
   _zpun_version_compare_prerelease "${a#*-}" "${b#*-}"
+}
+
+# _zpun_filter_newer — read `name\tcurrent\tlatest` rows on stdin, keep only the
+# ones where latest is newer than current. Providers whose manager can report an
+# older latest pipe through this so the nag never offers a downgrade.
+_zpun_filter_newer() {
+  emulate -L zsh
+  setopt local_options
+
+  local name current latest REPLY
+  while IFS=$'\t' read -r name current latest; do
+    _zpun_version_compare_reply "$latest" "$current"
+    (( REPLY > 0 )) || continue
+    print -r -- "${name}"$'\t'"${current}"$'\t'"${latest}"
+  done
 }
 
 # Dot-separated segments, compared numerically (zero-padding the shorter),

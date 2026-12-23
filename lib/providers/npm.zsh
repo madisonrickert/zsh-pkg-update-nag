@@ -2,6 +2,15 @@
 #
 # `npm outdated -g --parseable` emits colon-delimited rows even when npm itself
 # exits 1 (which it does whenever *any* package is outdated). We tolerate that.
+#
+# npm lists a package whenever latest differs from what's installed, so latest
+# can be OLDER: npm's own min-release-age holds it back, or the global is a
+# prerelease. npm names no newer version in that case, so the row is dropped.
+
+# Captured at source time: the provider runs in a `zsh -c` subshell where
+# $_ZPUN_DIR isn't set, and min_age.zsh (for _zpun_filter_newer) is only sourced
+# on demand.
+typeset -g _ZPUN_NPM_LIB_DIR="${${(%):-%x}:A:h:h}"
 
 _zpun_provider_npm() {
   emulate -L zsh
@@ -18,6 +27,10 @@ _zpun_provider_npm() {
   local raw
   raw=$(npm outdated -g --parseable 2>/dev/null)
   # Exit 1 is normal here; ignore status and parse whatever came out.
+  [[ -n $raw ]] || return 0
+
+  (( $+functions[_zpun_filter_newer] )) \
+    || source "$_ZPUN_NPM_LIB_DIR/min_age.zsh"
 
   local line name current latest
   local -a parts
@@ -40,7 +53,7 @@ _zpun_provider_npm() {
 
     [[ -n $name && -n $current && -n $latest && $current != $latest ]] || continue
     print -r -- "${name}"$'\t'"${current}"$'\t'"${latest}"
-  done <<< "$raw" | _zpun_filter_by_allowlist npm
+  done <<< "$raw" | _zpun_filter_newer | _zpun_filter_by_allowlist npm
 }
 
 # _zpun_min_age_lookup_npm <name> <version> — query the npm registry through

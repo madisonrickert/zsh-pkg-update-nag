@@ -277,7 +277,9 @@ pnpm and bun (which read the registry document directly) do skip deprecated vers
 If bun's own `install.minimumReleaseAge` is set in your global bunfig, `bun outdated -g`
 already applies it, and the scan sees the capped version. When nothing newer is old
 enough, bun 1.4.4 still lists the package with a version *older* than what you have.
-The bun provider drops those rows, so the nag never offers a downgrade.
+npm does the same with its own `min-release-age`, and when you're on a prerelease that is
+newer than `latest`. The npm, pnpm, and bun providers drop those rows, so the nag never
+offers a downgrade. An npm prerelease gets no offer until `latest` passes it.
 
 ### Prefer the upstream feature when one exists
 
