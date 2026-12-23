@@ -293,7 +293,10 @@ _zpun_min_age_versions_cache_evict() {
 
 # _zpun_min_age_resolve_target <manager> <name> <current> <latest>
 # Resolve-mode min-age: instead of hiding a too-new latest, find the newest
-# stable version that is old enough and in (current, latest].
+# eligible version that is old enough and in (current, latest]. Stable versions
+# are always eligible. Prereleases are eligible only when both <current> and
+# <latest> are prereleases, and only from one of their channels, so a stable
+# install never gains prerelease offers and a canary can't stand in for an rc.
 #   exit 0 + prints <target>  → rewrite the row's latest to <target>
 #   exit 1 (no output)        → hide the row (nothing newer qualifies)
 #   exit 2 (no output)        → fail-open (caller shows the true latest)
@@ -319,19 +322,42 @@ _zpun_min_age_resolve_target() {
 
   local now=$(date +%s)
   local threshold_seconds=$(( threshold * 86400 ))
-  local line ver epoch vstatus best=""
+  local line ver epoch vstatus best="" REPLY
+  local allow_prerelease=0 current_channel="" latest_channel=""
+  if _zpun_version_channel "$current"; then
+    current_channel=$REPLY
+    if _zpun_version_channel "$latest"; then
+      latest_channel=$REPLY
+      allow_prerelease=1
+    fi
+  fi
+
+  # Prerelease-heavy packages list thousands of rows, so nothing in this loop
+  # may fork.
   for line in "${rows[@]}"; do
     ver=${line%%$'\t'*}
     vstatus=${line##*$'\t'}
     epoch=${${line#*$'\t'}%%$'\t'*}
-    [[ $vstatus == stable ]] || continue
     [[ $epoch == <-> ]] || continue
     (( now - epoch >= threshold_seconds )) || continue
-    [[ $(_zpun_version_compare "$ver" "$current") == 1 ]] || continue       # ver > current
-    [[ $(_zpun_version_compare "$ver" "$latest") != 1 ]] || continue        # ver <= latest
-    if [[ -z $best || $(_zpun_version_compare "$ver" "$best") == 1 ]]; then
-      best=$ver
+    case $vstatus in
+      stable) ;;
+      prerelease)
+        (( allow_prerelease )) || continue
+        _zpun_version_channel "$ver" || continue
+        [[ $REPLY == "$current_channel" || $REPLY == "$latest_channel" ]] || continue
+        ;;
+      *) continue ;;
+    esac
+    _zpun_version_compare_reply "$ver" "$current"
+    (( REPLY > 0 )) || continue        # ver > current
+    _zpun_version_compare_reply "$ver" "$latest"
+    (( REPLY <= 0 )) || continue       # ver <= latest
+    if [[ -n $best ]]; then
+      _zpun_version_compare_reply "$ver" "$best"
+      (( REPLY > 0 )) || continue
     fi
+    best=$ver
   done
 
   [[ -n $best ]] || return 1
@@ -391,13 +417,68 @@ _zpun_min_age_emit_versions_from_npm_doc() {
   ' 2>/dev/null | _zpun_min_age_emit_versions_from_iso_tsv
 }
 
+# _zpun_version_channel <version> — set $REPLY to a prerelease's channel label
+# and return 0; return 1 when <version> isn't a semver prerelease. The label is
+# the leading letters of the first identifier that starts with a letter:
+#   7.2.0-dev.20261205.1 → dev      19.3.0-canary-ab12cd34-20261205 → canary
+#   2.0.0-beta2          → beta     1.0.0-0 → "" (unlabelled)
+_zpun_version_channel() {
+  emulate -L zsh
+  setopt local_options
+
+  local ver=${1%%+*} part
+  REPLY=""
+  [[ $ver == *-* ]] || return 1
+  for part in ${(s:.:)${${ver#*-}//-/.}}; do
+    if [[ $part == [A-Za-z]* ]]; then
+      REPLY=${part%%[^A-Za-z]*}
+      return 0
+    fi
+  done
+  return 0
+}
+
 # _zpun_version_compare <a> <b> — print -1 if a<b, 0 if a==b, 1 if a>b.
-# Pure zsh (macOS `sort` has no -V). Splits on '.', compares segments
-# numerically (zero-padding the shorter), and falls back to lexical compare
-# for non-numeric segments. Intended for stable versions; prereleases are
-# excluded before this is called. Exotic PEP 440 forms (epochs, post-
-# releases) are best-effort.
 _zpun_version_compare() {
+  emulate -L zsh
+  setopt local_options
+
+  local REPLY
+  _zpun_version_compare_reply "$1" "$2"
+  print -r -- "$REPLY"
+}
+
+# _zpun_version_compare_reply <a> <b> — same answer in $REPLY. Callers that
+# compare inside a loop use this to avoid forking a subshell per comparison.
+#
+# Pure zsh (macOS `sort` has no -V). When either version has a semver
+# prerelease (`2.0.0-rc.1`), both are ordered by semver precedence and build
+# metadata is ignored. Everything else goes through the segment compare, which
+# leaves uv local versions (`1.0.0+cu118`), PEP 440 post-releases and gem's
+# dotted prereleases as best-effort.
+_zpun_version_compare_reply() {
+  emulate -L zsh
+  setopt local_options
+
+  # A hyphen inside build metadata (`1.0.0+a-b`) is not a prerelease.
+  local a=${1%%+*} b=${2%%+*}
+  if [[ $a != *-* && $b != *-* ]]; then
+    _zpun_version_compare_segments "$1" "$2"
+    return 0
+  fi
+
+  _zpun_version_compare_segments "${a%%-*}" "${b%%-*}"
+  (( REPLY == 0 )) || return 0
+
+  # Same release: the one without a prerelease ranks higher.
+  if [[ $a != *-* ]]; then REPLY=1; return 0; fi
+  if [[ $b != *-* ]]; then REPLY=-1; return 0; fi
+  _zpun_version_compare_prerelease "${a#*-}" "${b#*-}"
+}
+
+# Dot-separated segments, compared numerically (zero-padding the shorter),
+# falling back to lexical compare for non-numeric segments. Sets $REPLY.
+_zpun_version_compare_segments() {
   emulate -L zsh
   setopt local_options
 
@@ -411,12 +492,48 @@ _zpun_version_compare() {
     av=${as[i]:-0}
     bv=${bs[i]:-0}
     if [[ $av == <-> && $bv == <-> ]]; then
-      if (( av > bv )); then print -r -- 1; return 0; fi
-      if (( av < bv )); then print -r -- -1; return 0; fi
+      if (( av > bv )); then REPLY=1; return 0; fi
+      if (( av < bv )); then REPLY=-1; return 0; fi
     else
-      if [[ $av > $bv ]]; then print -r -- 1; return 0; fi
-      if [[ $av < $bv ]]; then print -r -- -1; return 0; fi
+      if [[ $av > $bv ]]; then REPLY=1; return 0; fi
+      if [[ $av < $bv ]]; then REPLY=-1; return 0; fi
     fi
   done
-  print -r -- 0
+  REPLY=0
+}
+
+# Semver prerelease precedence (semver.org, item 11), given the parts after the
+# hyphen: `rc.1`, `dev.20261205.1`. Sets $REPLY.
+_zpun_version_compare_prerelease() {
+  emulate -L zsh
+  setopt local_options extended_glob
+  local LC_ALL=C   # identifiers order by ASCII, not by the user's locale
+
+  local a=$1 b=$2
+  local -a as bs
+  as=( ${(s:.:)a} )
+  bs=( ${(s:.:)b} )
+  local n=$(( ${#as} < ${#bs} ? ${#as} : ${#bs} ))
+  local i av bv
+  for (( i=1; i <= n; i+=1 )); do
+    av=${as[i]}
+    bv=${bs[i]}
+    if [[ $av == <-> && $bv == <-> ]]; then
+      # Longer number wins, then text order. Date-and-build identifiers can
+      # exceed 64 bits, so don't use arithmetic.
+      av=${av##0#}
+      bv=${bv##0#}
+      if (( ${#av} != ${#bv} )); then
+        REPLY=$(( ${#av} > ${#bv} ? 1 : -1 ))
+        return 0
+      fi
+    elif [[ $av == <-> ]]; then
+      REPLY=-1; return 0
+    elif [[ $bv == <-> ]]; then
+      REPLY=1; return 0
+    fi
+    if [[ $av > $bv ]]; then REPLY=1; return 0; fi
+    if [[ $av < $bv ]]; then REPLY=-1; return 0; fi
+  done
+  REPLY=$(( ${#as} > ${#bs} ? 1 : (${#as} < ${#bs} ? -1 : 0) ))
 }

@@ -10,6 +10,7 @@ _zpun_config_load() {
   : ${zsh_pkg_update_nag_brew:=all}
   : ${zsh_pkg_update_nag_npm:=all}
   : ${zsh_pkg_update_nag_pnpm:=all}
+  : ${zsh_pkg_update_nag_bun:=all}
   : ${zsh_pkg_update_nag_uv:=all}
   : ${zsh_pkg_update_nag_gem:=off}
   : ${zsh_pkg_update_nag_cargo:=all}
@@ -25,7 +26,7 @@ _zpun_config_load() {
   # brew asks only when the plan exceeds the named package, so those prompts are
   # the only place dependent upgrades surface — the nag summary lists just the
   # named packages and can't show them. Set to "off" to pass `--yes` and accept
-  # the plan unseen, matching the other five managers, which never re-confirm.
+  # the plan unseen, matching the other six managers, which never re-confirm.
   : ${zsh_pkg_update_nag_brew_ask:=on}
 
   # Presentation mode at the session-start nag:

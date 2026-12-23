@@ -44,7 +44,7 @@ teardown() { teardown_env ; }
 }
 
 @test "collect returns nothing when all managers report empty" {
-  ZPUN_FIXTURE_BREW=empty ZPUN_FIXTURE_NPM=empty ZPUN_FIXTURE_PNPM=empty ZPUN_FIXTURE_UV=empty ZPUN_FIXTURE_CARGO=empty \
+  ZPUN_FIXTURE_BREW=empty ZPUN_FIXTURE_NPM=empty ZPUN_FIXTURE_PNPM=empty ZPUN_FIXTURE_BUN=empty ZPUN_FIXTURE_UV=empty ZPUN_FIXTURE_CARGO=empty \
     run run_plugin_zsh "_zpun_collect_outdated"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -73,8 +73,21 @@ teardown() { teardown_env ; }
   run run_plugin_zsh "export zsh_pkg_update_nag_gem=all; _zpun_collect_outdated"
   [ "$status" -eq 0 ]
   [ -n "$output" ]
-  bogus="$(printf '%s\n' "$output" | grep -vE $'^(brew|npm|pnpm|uv|gem|cargo)\t' | grep -v '^$' || true)"
+  bogus="$(printf '%s\n' "$output" | grep -vE $'^(brew|npm|pnpm|bun|uv|gem|cargo)\t' | grep -v '^$' || true)"
   [ -z "$bogus" ] || { echo "non-row output leaked into collector:"; echo "$bogus"; false; }
+}
+
+@test "collect surfaces bun rows that need a version comparison" {
+  # The collector runs each provider in a bare subshell with only the config
+  # and that provider loaded, so this covers bun sourcing min_age.zsh itself.
+  # Earlier provider tests can't: the test helper loads everything up front.
+  only_bun="export zsh_pkg_update_nag_brew=off zsh_pkg_update_nag_npm=off zsh_pkg_update_nag_pnpm=off zsh_pkg_update_nag_uv=off zsh_pkg_update_nag_gem=off zsh_pkg_update_nag_cargo=off"
+  ZPUN_FIXTURE_BUN=channel run run_plugin_zsh "$only_bun; _zpun_collect_outdated"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'bun\ttypescript\t7.2.0-dev.20261205.1\t7.2.0-dev.20261217.1' ]
+  ZPUN_FIXTURE_BUN=partial run run_plugin_zsh "$only_bun; _zpun_collect_outdated"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'bun\tsemver\t7.5.0\t7.6.0' ]
 }
 
 @test "min-age threshold drops fresh updates from the aggregated output" {
@@ -147,6 +160,7 @@ teardown() { teardown_env ; }
     _zpun_run_upgrade brew pnpm
     _zpun_run_upgrade npm typescript 5.4.5
     _zpun_run_upgrade pnpm rollup 4.30.5
+    _zpun_run_upgrade bun is-number 7.0.0
     _zpun_run_upgrade uv ruff 0.6.3
     _zpun_run_upgrade gem rails 7.1.5
     _zpun_run_upgrade cargo ripgrep 14.1.0
@@ -155,6 +169,7 @@ teardown() { teardown_env ; }
   [[ "$output" == *"brew upgrade pnpm"* ]]
   [[ "$output" == *"npm install -g typescript@5.4.5"* ]]
   [[ "$output" == *"pnpm add -g rollup@4.30.5"* ]]
+  [[ "$output" == *"bun add -g is-number@7.0.0"* ]]
   [[ "$output" == *"uv tool install --force ruff==0.6.3"* ]]
   [[ "$output" == *"gem install rails -v 7.1.5"* ]]
   # cargo upgrades via cargo-update; with no min-age set it tracks latest and
@@ -187,6 +202,48 @@ teardown() { teardown_env ; }
   run run_plugin_zsh "zsh_pkg_update_nag_min_age_cargo=7; _zpun_run_upgrade cargo ripgrep 14.1.0"
   [ "$status" -eq 0 ]
   [[ "$output" == *"cargo install-update ripgrep --cooldown 7d"* ]]
+}
+
+@test "_zpun_run_upgrade bun installs a prerelease exactly, then saves its range" {
+  # Exact first: `bun add pkg@^2.0.0-rc.1` alone can install a newer stable
+  # release than the one that was approved. The range second: bun stops listing
+  # a global pinned to an exact prerelease.
+  run run_plugin_zsh "_zpun_run_upgrade bun typescript 7.2.0-dev.2"
+  [ "$status" -eq 0 ]
+  installs="$(printf '%s\n' "$output" | grep '^bun fixture installed')"
+  [ "$installs" = "bun fixture installed: add -g typescript@7.2.0-dev.2
+bun fixture installed: add -g typescript@^7.2.0-dev.2" ]
+}
+
+@test "_zpun_run_upgrade bun installs a stable version in one step" {
+  run run_plugin_zsh "_zpun_run_upgrade bun is-number 7.0.0; _zpun_run_upgrade bun x 1.0.0+a-b"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^bun fixture installed')" -eq 2 ]
+  [ "$(printf '%s\n' "$output" | grep -c '@^')" -eq 0 ]
+}
+
+@test "_zpun_run_upgrade bun stops when the prerelease install fails" {
+  ZPUN_FIXTURE_BUN_ADD=fail-exact run run_plugin_zsh "_zpun_run_upgrade bun typescript 7.2.0-dev.2"
+  [ "$status" -ne 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '@^')" -eq 0 ]
+}
+
+@test "_zpun_run_upgrade bun reports an installed prerelease whose range wasn't saved" {
+  ZPUN_FIXTURE_BUN_ADD=fail-range run run_plugin_zsh "_zpun_run_upgrade bun typescript 7.2.0-dev.2"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"installed typescript 7.2.0-dev.2"*"later prereleases may not be listed"* ]] || return 1
+}
+
+@test "_zpun_run_upgrade bun handles prereleases without the lazy helpers loaded" {
+  # As in a real shell with min-age off: only the plugin file is sourced.
+  run env -i HOME="$HOME" PATH="$PATH" TERM=xterm-256color ZDOTDIR="$TMP_DIR" \
+    XDG_STATE_HOME="$XDG_STATE_HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" \
+    ZSH_PKG_UPDATE_NAG_NO_AUTORUN=1 \
+    zsh -c "source '$ZPUN_PLUGIN_ROOT/zsh-pkg-update-nag.plugin.zsh'
+      (( ! \$+functions[_zpun_version_channel] )) || exit 9
+      _zpun_run_upgrade bun typescript 7.2.0-dev.2"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"installed: add -g typescript@^7.2.0-dev.2"* ]] || return 1
 }
 
 @test "_zpun_run_upgrade without a version falls back to latest-tracking" {
