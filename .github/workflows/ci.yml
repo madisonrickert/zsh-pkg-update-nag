@@ -61,6 +61,7 @@ jobs:
           shellcheck tests/helpers.bash
           shellcheck \
             tests/fixtures/brew \
+            tests/fixtures/bun \
             tests/fixtures/curl \
             tests/fixtures/gem \
             tests/fixtures/npm \

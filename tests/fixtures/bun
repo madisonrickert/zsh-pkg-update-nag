@@ -1,0 +1,142 @@
+#!/bin/sh
+# Fixture: pretends to be `bun`. Honors ZPUN_FIXTURE_BUN:
+#
+#   default — `outdated -g` prints a box table with two outdated globals
+#   empty   — table with no data rows (bun prints nothing for an empty diff)
+#   fail    — exit non-zero with an error message on stderr
+#   capped  — bun's own minimumReleaseAge applied: Latest carries ` *`, one
+#             row capped above Current, one capped BELOW it (bun 1.4.4 quirk)
+#   channel — a prerelease global whose `latest` tag is older than what's
+#             installed; the newer build is only in the Update column
+#   older   — neither column is newer than Current
+#   capped-update — the ` *` marker on Update as well as Latest
+#   partial — one good row, two malformed ones, then output cut off mid-row and a
+#             non-zero exit (a registry failing partway through)
+#
+# ZPUN_FIXTURE_BUN_ADD makes `add` fail for one kind of spec:
+#
+#   fail-exact — `pkg@1.2.3`
+#   fail-range — `pkg@^1.2.3`
+#
+# Like the real thing, the default table switches to box-drawing characters
+# when FORCE_COLOR is on, whatever NO_COLOR says.
+
+case "$1" in
+  outdated)
+    case "${ZPUN_FIXTURE_BUN:-default}" in
+      empty)
+        echo "bun outdated v1.4.4 (38afee6c8)"
+        exit 0
+        ;;
+      fail)
+        echo "bun fixture: simulated failure" >&2
+        exit 1
+        ;;
+      capped)
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|----------------------------------------|
+| Package   | Current | Update | Latest  |
+|-----------|---------|--------|---------|
+| is-number | 6.0.0   | 6.0.0  | 4.0.0 * |
+|-----------|---------|--------|---------|
+| semver    | 7.5.0   | 7.5.0  | 7.6.0 * |
+|----------------------------------------|
+Note: The * indicates that version isn't true latest due to minimum release age
+OUT
+        exit 0
+        ;;
+      channel)
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|--------------------------------------------------------|
+| Package | Current | Update | Latest |
+|---------|---------|--------|--------|
+| typescript | 7.2.0-dev.20261205.1 | 7.2.0-dev.20261217.1 | 7.1.2 |
+|--------------------------------------------------------|
+OUT
+        exit 0
+        ;;
+      older)
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|--------------------------------------------------------|
+| Package | Current | Update | Latest |
+|---------|---------|--------|--------|
+| typescript | 7.2.0-dev.20261205.1 | 7.2.0-dev.20261205.1 | 7.1.2 |
+|--------------------------------------------------------|
+OUT
+        exit 0
+        ;;
+      capped-update)
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|--------------------------------------------------------|
+| Package | Current | Update | Latest |
+|---------|---------|--------|--------|
+| semver | 7.5.0 | 7.6.0 * | 7.4.0 * |
+|--------------------------------------------------------|
+OUT
+        exit 0
+        ;;
+      partial)
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|--------------------------------------------------------|
+| Package | Current | Update | Latest |
+|---------|---------|--------|--------|
+| semver | 7.5.0 | 7.5.0 | 7.6.0 |
+|---------|---------|--------|--------|
+| short | 1.0.0 | 1.1.0 | 2 |
+|---------|---------|--------|--------|
+| extra | 1.0.0 | 1.1.0 | 1.2.0 | 1.3.0 |
+|---------|---------|--------|--------|
+| cli | 1.0.0 | 1.1.0 | 2
+OUT
+        exit 1
+        ;;
+      *)
+        case "${FORCE_COLOR:-0}" in
+          0) ;;
+          *)
+            cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+┌───────────┬─────────┬────────┬────────┐
+│ Package   │ Current │ Update │ Latest │
+├───────────┼─────────┼────────┼────────┤
+│ is-number │ 6.0.0   │ 6.0.0  │ 7.0.0  │
+└───────────┴─────────┴────────┴────────┘
+OUT
+            exit 0
+            ;;
+        esac
+        cat <<'OUT'
+bun outdated v1.4.4 (38afee6c8)
+|---------------------------------------|
+| Package   | Current | Update | Latest |
+|-----------|---------|--------|--------|
+| is-number | 6.0.0   | 6.0.0  | 7.0.0  |
+|-----------|---------|--------|--------|
+| @scope/x (dev) | 1.0.0 | 1.0.0 | 1.2.0 |
+|-----------|---------|--------|--------|
+| same      | 2.0.0   | 2.0.0  | 2.0.0  |
+|---------------------------------------|
+OUT
+        exit 0
+        ;;
+    esac
+    ;;
+  add)
+    case "${ZPUN_FIXTURE_BUN_ADD:-}:$*" in
+      fail-range:*@^*) exit 1 ;;
+      fail-range:*) ;;
+      fail-exact:*@^*) ;;
+      fail-exact:*) exit 1 ;;
+    esac
+    echo "bun fixture installed: $*"
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
