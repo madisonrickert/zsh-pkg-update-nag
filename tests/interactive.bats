@@ -121,3 +121,41 @@ _zpun_tty_apply() {
   [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
   [[ "$output" != *"UPGRADED"* ]] || return 1
 }
+
+# ---------------------------------------------------------------------------
+# `exec zsh` replaces the shell but keeps its PID and its running scan
+# ---------------------------------------------------------------------------
+
+@test "exec zsh: results the old shell never showed become a notice" {
+  run run_plugin_tty "$_STUBS
+if [[ ! -e \$TMP_DIR/second ]]; then
+  touch \$TMP_DIR/second
+  _zpun_dispatch
+  precmd_functions=( _prompt_count )   # this shell never gets to show them
+  while [[ -e \$(_zpun_state_dir)/scan.\$\$ || ! -e \$(_zpun_pending_path) ]]; do sleep 0.05; done
+else
+  _zpun_dispatch
+fi" \
+    'P1> ' $'exec zsh -d -i\n' \
+    'P1> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gh"*"to upgrade"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
+}
+
+@test "exec zsh: the new shell waits for the scan already running" {
+  run run_plugin_tty "$_STUBS
+_zpun_collect_outdated() {
+  print -r -- started >> \$TMP_DIR/scans
+  while [[ ! -e \$TMP_DIR/go ]]; do sleep 0.05; done
+  print -r -- \$'brew\tgh\t1\t2'
+}
+_zpun_dispatch" \
+    'P1> ' $'exec zsh -d -i\n' \
+    'P1> ' $'touch $TMP_DIR/go; while [[ -e $(_zpun_state_dir)/scan.$$ ]]; do sleep 0.05; done\n' \
+    'P2> ' $'print SCANS=$(grep -c . $TMP_DIR/scans)\n' \
+    'SCANS=[0-9]'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gh"*"to upgrade"* ]] || return 1
+  [[ "$output" == *"SCANS=1"* ]] || return 1
+}

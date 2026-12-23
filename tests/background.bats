@@ -26,6 +26,12 @@ _WAIT_STAMP='
   while [[ ! -e $_s ]] && (( _i++ < 50 )); do sleep 0.1; done
 '
 
+# _DEAD_PID — zsh snippet: set dead_pid to a PID no process holds.
+_DEAD_PID='
+  integer dead_pid=99000
+  while kill -0 $dead_pid 2>/dev/null; do (( dead_pid++ )); done
+'
+
 # ---------------------------------------------------------------------------
 # Background subshell: pending file content
 # ---------------------------------------------------------------------------
@@ -168,7 +174,8 @@ _WAIT_WORKER='
     local pending=\$(_zpun_pending_path)
     mkdir -p \${pending:h}
     # A dead shell's leftover — NOT our own pending.$$ — must be adopted.
-    print -r -- 'ok' > \"\${pending:h}/pending.99999\"
+    ${_DEAD_PID}
+    print -r -- 'ok' > \"\${pending:h}/pending.\$dead_pid\"
     _zpun_rate_limit_stamp
     _zpun_main_deferred
     print -r -- \${precmd_functions[(r)_zpun_precmd_nag]:-absent}
@@ -182,7 +189,8 @@ _WAIT_WORKER='
     _zpun_should_run() { return 0 }
     local pending=\$(_zpun_pending_path)
     mkdir -p \${pending:h}
-    print -r -- 'ok' > \"\${pending:h}/pending.99999\"
+    ${_DEAD_PID}
+    print -r -- 'ok' > \"\${pending:h}/pending.\$dead_pid\"
     _zpun_rate_limit_stamp
     _zpun_main_deferred
     # Lock should not be held — no new scan was started.
@@ -198,7 +206,7 @@ _WAIT_WORKER='
 
 @test "_zpun_precmd_nag stays registered when pending file is absent" {
   run run_plugin_zsh "
-    typeset -g _ZPUN_SCAN_IN_FLIGHT=1
+    typeset -g _ZPUN_SCAN_IN_FLIGHT=\$\$   # a live PID
     precmd_functions+=(_zpun_precmd_nag)
     _zpun_precmd_nag
     (( \${precmd_functions[(I)_zpun_precmd_nag]} )) && echo STILL_REGISTERED || echo REMOVED
@@ -222,7 +230,7 @@ _WAIT_WORKER='
   run run_plugin_zsh "
     NO_COLOR=1
     typeset -g _ZPUN_PRECMD_ANNOUNCED=1
-    typeset -g _ZPUN_SCAN_IN_FLIGHT=1
+    typeset -g _ZPUN_SCAN_IN_FLIGHT=\$\$   # a live PID
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
@@ -409,7 +417,7 @@ _WAIT_WORKER='
     NO_COLOR=1
     POWERLEVEL9K_INSTANT_PROMPT=off
     typeset -g _ZPUN_PRECMD_ANNOUNCED=1
-    typeset -g _ZPUN_SCAN_IN_FLIGHT=1
+    typeset -g _ZPUN_SCAN_IN_FLIGHT=\$\$   # a live PID
     _zpun_precmd_nag
   "
   [ "$status" -eq 0 ]
@@ -499,7 +507,8 @@ _WAIT_WORKER='
     _zpun_should_run() { return 0 }
     local pending=\$(_zpun_pending_path)
     mkdir -p \${pending:h}
-    print -r -- 'ok' > \"\${pending:h}/pending.99999\"
+    ${_DEAD_PID}
+    print -r -- 'ok' > \"\${pending:h}/pending.\$dead_pid\"
     _zpun_rate_limit_stamp
     _zpun_main_deferred
     (( \${+_ZPUN_PRECMD_ANNOUNCED} )) && echo ANNOUNCED_SET || echo ANNOUNCED_UNSET
@@ -508,9 +517,10 @@ _WAIT_WORKER='
   [[ "$output" == *"ANNOUNCED_SET"* ]]
 }
 
-# A pending.$$ present at startup was left by a dead shell whose PID we
-# reused: it must not be presented as this shell's own fresh scan.
-@test "_zpun_main_deferred discards a stale pending file at its own PID" {
+# A pending.$$ present at startup is not this shell's own fresh scan: it was
+# left by the shell this one replaced through `exec`, or by a dead one whose
+# PID we reused. Keep it, but as a leftover (a notice, never the prompt).
+@test "_zpun_main_deferred adopts an existing pending file at its own PID" {
   run run_plugin_zsh "
     _zpun_should_run() { return 0 }
     local pending=\$(_zpun_pending_path)
@@ -520,21 +530,107 @@ _WAIT_WORKER='
     _zpun_main_deferred
     [[ -e \$pending ]] && echo PENDING_KEPT || echo PENDING_GONE
     (( \${+_ZPUN_PRECMD_ANNOUNCED} )) && echo ANNOUNCED_SET || echo ANNOUNCED_UNSET
+    print -r -- \"leftovers=\${#_ZPUN_LEFTOVER_PENDING}\"
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PENDING_GONE"* ]]
-  [[ "$output" == *"ANNOUNCED_UNSET"* ]]
+  [[ "$output" == *"PENDING_GONE"* ]] || return 1
+  [[ "$output" == *"ANNOUNCED_SET"* ]] || return 1
+  [[ "$output" == *"leftovers=1"* ]] || return 1
+}
+
+@test "two execs before a prompt do not lose the first shell's results" {
+  run run_plugin_zsh "
+    NO_COLOR=1
+    _zpun_should_run() { return 0 }
+    local pending=\$(_zpun_pending_path)
+    mkdir -p \${pending:h}
+    print -r -- \$'brew\tgh\t2.60.0\t2.62.0' > \$pending
+    _zpun_rate_limit_stamp
+    _zpun_main_deferred
+    unset _ZPUN_LEFTOVER_PENDING _ZPUN_PRECMD_ANNOUNCED
+    _zpun_main_deferred
+    print -r -- \"leftovers=\${#_ZPUN_LEFTOVER_PENDING}\"
+    _zpun_precmd_nag
+    print -r -- \"files=\$(print -rl -- \${pending:h}/pending.*(N) | grep -c .)\"
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"leftovers=1"* ]] || return 1
+  [[ "$output" == *"gh"*"to upgrade"* ]] || return 1
+  [[ "$output" == *"files=0"* ]] || return 1
+}
+
+# ---------------------------------------------------------------------------
+# scan.$$: knowing whether our own scan is still running
+# ---------------------------------------------------------------------------
+
+@test "a stale scan file naming an unrelated live PID is ignored" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    local dir=\$(_zpun_state_dir)
+    mkdir -p \$dir
+    print -r -- \$PPID > \$dir/scan.\$\$
+    _zpun_rate_limit_acquire_lock   # held by another shell
+    _zpun_main_deferred
+    (( \${+_ZPUN_SCAN_IN_FLIGHT} )) && echo WAITING || echo NOT_WAITING
+    print -r -- \"hook=\${precmd_functions[(r)_zpun_precmd_nag]:-absent}\"
+    [[ -e \$dir/scan.\$\$ ]] && echo FILE_KEPT || echo FILE_GONE
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"NOT_WAITING"* ]] || return 1
+  [[ "$output" == *"hook=absent"* ]] || return 1
+  [[ "$output" == *"FILE_GONE"* ]] || return 1
+}
+
+@test "a finished scan removes its scan file" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    local scan=\$(_zpun_state_dir)/scan.\$\$
+    _zpun_collect_outdated() { while [[ ! -e \$scan.go ]]; do sleep 0.05; done }
+    _zpun_main_deferred
+    [[ \$(<\$scan) == \$! ]] && echo NAMES_WORKER
+    touch \$scan.go
+    ${_WAIT_WORKER}
+    [[ -e \$scan ]] && echo FILE_KEPT || echo FILE_GONE
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"NAMES_WORKER"* ]] || return 1
+  [[ "$output" == *"FILE_GONE"* ]] || return 1
+}
+
+@test "_zpun_precmd_nag stops waiting when the scan was killed" {
+  run run_plugin_zsh "
+    NO_COLOR=1
+    _zpun_should_run() { return 0 }
+    _zpun_collect_outdated() { sleep 3 }
+    _zpun_main_deferred
+    kill -KILL \$!
+    ${_WAIT_WORKER}
+    _zpun_precmd_nag
+    print -r -- \"hook=\${precmd_functions[(r)_zpun_precmd_nag]:-absent}\"
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"hook=absent"* ]] || return 1
+  [[ "$output" != *"checking for"* ]] || return 1
+}
+
+@test "an unwritable scan file is silent and the scan still delivers" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    local dir=\$(_zpun_state_dir)
+    mkdir -p \$dir/scan.\$\$/in_the_way
+    _zpun_collect_outdated() { : }
+    _zpun_main_deferred
+    ${_WAIT_PENDING}
+    cat \$_p
+  "
+  [ "$status" -eq 0 ]
+  # The scan's result and nothing else: no error message at startup.
+  [ "$output" = "ok" ]
 }
 
 # ---------------------------------------------------------------------------
 # Leftover adoption: only DEAD shells' files are leftovers.
 # ---------------------------------------------------------------------------
-
-# _DEAD_PID — zsh snippet: set dead_pid to a PID no process holds.
-_DEAD_PID='
-  integer dead_pid=99000
-  while kill -0 $dead_pid 2>/dev/null; do (( dead_pid++ )); done
-'
 
 @test "leftovers: a live shell's pending file is neither adopted nor deleted" {
   run run_plugin_zsh "
@@ -572,6 +668,47 @@ _DEAD_PID='
   [ "$status" -eq 0 ]
   [[ "$output" == *"leftovers=0"* ]]
   [[ "$output" == *"FILE_GONE"* ]]
+}
+
+@test "leftovers: 90 minutes old is deleted, not adopted" {
+  run run_plugin_zsh "
+    zmodload zsh/datetime
+    _zpun_should_run() { return 0 }
+    ${_DEAD_PID}
+    local dir=\$(_zpun_state_dir) ts
+    mkdir -p \$dir
+    print -r -- \$'brew\tgh\t2.60.0\t2.62.0' > \$dir/pending.\$dead_pid
+    strftime -s ts '%Y%m%d%H%M' \$(( EPOCHSECONDS - 5400 ))
+    touch -t \$ts \$dir/pending.\$dead_pid
+    _zpun_rate_limit_stamp
+    _zpun_main_deferred
+    print -r -- \"leftovers=\${#_ZPUN_LEFTOVER_PENDING}\"
+    [[ -e \$dir/pending.\$dead_pid ]] && echo FILE_KEPT || echo FILE_GONE
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"leftovers=0"* ]] || return 1
+  [[ "$output" == *"FILE_GONE"* ]] || return 1
+}
+
+@test "leftovers: a dead shell's scan file is removed, a live one's is not" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    ${_DEAD_PID}
+    local dir=\$(_zpun_state_dir)
+    mkdir -p \$dir
+    sleep 30 &
+    local live=\$!
+    print -r -- 1 > \$dir/scan.\$dead_pid
+    print -r -- 1 > \$dir/scan.\$live
+    _zpun_rate_limit_stamp
+    _zpun_main_deferred
+    kill \$live
+    [[ -e \$dir/scan.\$dead_pid ]] && echo DEAD_KEPT || echo DEAD_GONE
+    [[ -e \$dir/scan.\$live ]] && echo LIVE_KEPT || echo LIVE_GONE
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"DEAD_GONE"* ]] || return 1
+  [[ "$output" == *"LIVE_KEPT"* ]] || return 1
 }
 
 @test "leftovers: delivered as a notice, then the hook deregisters" {

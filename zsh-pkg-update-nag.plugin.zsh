@@ -381,11 +381,18 @@ _zpun_precmd_nag() {
   fi
   unset _ZPUN_LEFTOVER_PENDING
 
+  # Is anything still coming? Not if we were registered only to deliver
+  # leftovers, nor if the scan is gone without a result (killed outright, so
+  # its EXIT trap never ran). Ask before looking for the file: a scan that
+  # finishes in between has then already written it.
+  local scanning=0
+  (( ${+_ZPUN_SCAN_IN_FLIGHT} )) && kill -0 $_ZPUN_SCAN_IN_FLIGHT 2>/dev/null && scanning=1
+
   if [[ ! -e $pending ]]; then
-    if (( ! ${+_ZPUN_SCAN_IN_FLIGHT} )); then
-      # Registered only to deliver leftovers; nothing more will arrive, so
-      # stop paying for this hook on every prompt.
+    if (( ! scanning )); then
+      # Stop paying for this hook on every prompt.
       precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} )
+      unset _ZPUN_SCAN_IN_FLIGHT
       return 0
     fi
     # Scan still running. Print a one-shot notice on the first prompt so the
@@ -448,16 +455,29 @@ _zpun_main_deferred() {
   # LIVE shells are theirs to consume; files of dead shells are leftovers,
   # adopted for a non-blocking first-prompt notice (or deleted if hour-old).
   #
-  # This shell has only just started, so a pending.$$ already on disk was
-  # written by a dead shell whose PID we reused (or by the shell this one
-  # `exec`ed over). Left alone, the first precmd would present it as our
-  # own fresh scan, and our real result would never be consumed.
+  # `exec zsh` replaces the shell but keeps its PID, so the shell we replaced
+  # may have left us a scan that is still running (wait for it, don't start
+  # another) or results it never showed. Results already on disk at startup
+  # are not a fresh scan of ours, so they become a leftover. Check for the
+  # running scan first: its file must not be renamed under it.
   local pending=$(_zpun_pending_path)
-  [[ -e $pending ]] && rm -f "$pending" 2>/dev/null
   local -a reply
+  local REPLY own_scan=
+  if _zpun_own_scan_pid "${pending:h}"; then
+    own_scan=$REPLY
+  elif [[ -e $pending ]]; then
+    mv -f "$pending" "$pending.adopted" 2>/dev/null
+  fi
   _zpun_pending_leftovers "$pending"
   typeset -ga _ZPUN_LEFTOVER_PENDING
   _ZPUN_LEFTOVER_PENDING=( "${reply[@]}" )
+
+  if [[ -n $own_scan ]]; then
+    typeset -g _ZPUN_PRECMD_ANNOUNCED=1
+    typeset -g _ZPUN_SCAN_IN_FLIGHT=$own_scan
+    precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} _zpun_precmd_nag )
+    return 0
+  fi
 
   if ! _zpun_rate_limit_is_due || ! _zpun_rate_limit_acquire_lock; then
     if (( ${#_ZPUN_LEFTOVER_PENDING} )); then
@@ -484,14 +504,16 @@ _zpun_main_deferred() {
     # false result behind.
     #
     # The lock is released here and nowhere else. A second release could
-    # remove the lock of another shell that took it in between.
+    # remove the lock of another shell that took it in between. scan.$$ goes
+    # last: while it exists and we are alive, a shell that replaces ours
+    # through `exec` knows to wait for us.
     #
     # zsh signal traps resume execution after they run, so INT/TERM must
     # `exit` explicitly; that in turn fires the EXIT trap. HUP is ignored:
     # if the terminal closes mid-scan, the scan finishes, and its result
     # becomes a leftover the next shell adopts.
     integer _published=0
-    trap '_zpun_rate_limit_release_lock; (( _published )) || [[ -e "$_pending" ]] || print -r -- "err" > "$_pending"; rm -f "$_tmp"' EXIT
+    trap '_zpun_rate_limit_release_lock; (( _published )) || [[ -e "$_pending" ]] || print -r -- "err" > "$_pending"; rm -f "$_tmp" "${_pending:h}/scan.$$"' EXIT
     trap 'exit 1' INT TERM
     trap '' HUP
 
@@ -508,7 +530,9 @@ _zpun_main_deferred() {
   ) 2>>"$(_zpun_debug_log_path)" &!
 
   typeset -g _ZPUN_PRECMD_ANNOUNCED=1
-  typeset -g _ZPUN_SCAN_IN_FLIGHT=1
+  typeset -g _ZPUN_SCAN_IN_FLIGHT=$!
+  # Best effort: without it, `exec zsh` just won't recognize this scan.
+  { print -r -- $! > "${pending:h}/scan.$$" } 2>/dev/null
   precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} _zpun_precmd_nag )
 }
 
