@@ -67,6 +67,7 @@ _zpun_min_age_active() {
 
 # _zpun_collect_outdated — runs each enabled provider with a timeout and
 # aggregates their TSV output into an array. Lines: manager\tname\tcurrent\tlatest.
+# Returns 1 if a provider failed or timed out, so its rows are missing.
 _zpun_collect_outdated() {
   emulate -L zsh
   setopt local_options
@@ -77,6 +78,7 @@ _zpun_collect_outdated() {
   # zsh pitfall noted in CLAUDE.md), which would land in the collector's
   # captured output as bogus package rows.
   local pkg_current pkg_rest target rc
+  integer incomplete=0
   local -a timeout_cmd outdated_rows prefetch_args
   timeout_cmd=( ${(z)"$(_zpun_timeout_prefix)"} )
 
@@ -157,11 +159,13 @@ _zpun_collect_outdated() {
         print -r -- "${manager}"$'\t'"${line}"
       done
     else
+      incomplete=1
       _zpun_debug_log "provider $manager exited non-zero"
     fi
   done
 
   _zpun_ui_status_clear
+  return $incomplete
 }
 
 # _zpun_timeout_prefix — print a command prefix like "timeout 10" if a timeout
@@ -193,7 +197,9 @@ _zpun_timeout_prefix() {
 # process that `fg` continues once the command has finished. Two things follow:
 #   - That process never learns the command's status: its $? stays "stopped"
 #     (128 + SIGTSTP). So a subshell that was continued leaves the real status
-#     in a file.
+#     in a file. If that file is missing (disk full, say), nobody knows how the
+#     command ended, not even whether Ctrl-C ended it, so the run stops:
+#     _ZPUN_INTERRUPTED=2.
 #   - zsh loses track of the stopped command, and `fg` skips it, if a function
 #     on the way here is called as `fn || …`. This function, its callers and
 #     theirs therefore read $? on the next line instead.
@@ -220,6 +226,9 @@ _zpun_run_cmd() {
   if [[ -e $status_file ]]; then
     rc=$(<"$status_file")
     rm -f "$status_file"
+  elif [[ ${signals[rc-127]:-} == (STOP|TSTP|TTIN|TTOU) ]]; then
+    _zpun_ui_error "  could not tell how this upgrade ended"
+    (( ${+_ZPUN_INTERRUPTED} )) && _ZPUN_INTERRUPTED=2
   fi
   (( rc == 130 && ${+_ZPUN_INTERRUPTED} )) && _ZPUN_INTERRUPTED=1
   return $rc
@@ -362,8 +371,9 @@ _zpun_retire_older_results() {
 }
 
 # _zpun_wait_for_own_scan — if this shell's background scan is still running,
-# wait for it. Returns 0 with its rows in `reply` (none: up to date), leaving
-# the input capture open for the prompt that follows; 1 if there was no scan or
+# wait for it. Returns 0 with its rows in `reply` (none: up to date, or REPLY
+# is "incomplete" because a manager's scan failed), leaving the input capture
+# open for the prompt that follows; 1 if there was no scan or
 # it failed; 130 on Ctrl-C, which ends the wait but not the scan.
 #
 # The lock belongs to the scan, but this shell holds the same token (see
@@ -372,23 +382,28 @@ _zpun_wait_for_own_scan() {
   emulate -L zsh
   setopt local_options
 
-  local pending=$(_zpun_pending_path) REPLY content
+  local pending=$(_zpun_pending_path) content
   _zpun_own_scan_pid "${pending:h}" || return 1
   integer pid=$REPLY stopped=0
+  REPLY=
 
   trap 'stopped=1' INT TERM
   _zpun_input_capture_begin
   _zpun_ui_status "Waiting for the check already running…"
-  # The scan removes its scan file last, once its result is in place.
+  # The scan removes its scan file last, once its result is in place. Waiting
+  # with a builtin leaves Ctrl-Z nothing to stop: with `sleep`, zsh would move
+  # the rest of this run to another process, and the capture would never end in
+  # this one.
+  zmodload zsh/zselect 2>/dev/null
   while (( ! stopped )) && [[ -e ${pending:h}/scan.$$ ]] && kill -0 $pid 2>/dev/null; do
-    sleep 0.1
+    if (( $+builtins[zselect] )); then zselect -t 10; else sleep 0.1; fi
   done
   _zpun_ui_status_clear
 
   if (( ! stopped )); then
     content=$(<"$pending") 2>/dev/null
     case ${content%%$'\n'*} in
-      ok)     reply=() ; return 0 ;;
+      ok)     reply=() ; [[ $content == *$'\n'incomplete ]] && REPLY=incomplete ; return 0 ;;
       err|'') ;;
       *)      reply=( ${(f)content} ) ; return 0 ;;
     esac
@@ -422,7 +437,8 @@ _zpun_main() {
   setopt local_options
 
   local -a outdated reply
-  integer now=0 have_results=0 rc=0
+  local REPLY rows
+  integer now=0 have_results=0 incomplete=0 rc=0
   [[ ${1:-} == now ]] && now=1
 
   if ! _zpun_should_run; then
@@ -442,10 +458,14 @@ _zpun_main() {
     elif (( rc == 0 )); then
       outdated=( "${reply[@]}" )
       have_results=1
+      [[ $REPLY == incomplete ]] && incomplete=1
     fi
   fi
 
-  if (( ! have_results )) && ! _zpun_rate_limit_acquire_lock; then
+  # The scan we waited for has released its lock; upgrading needs one too. If
+  # another shell got there first, the results stay put for the next prompt.
+  if ! _zpun_rate_limit_acquire_lock; then
+    _zpun_input_capture_end
     (( now )) && _zpun_explain_lock
     return 0
   fi
@@ -469,7 +489,11 @@ _zpun_main() {
   # (_zpun_tty_undo).
   _zpun_input_capture_begin
 
-  (( have_results )) || outdated=( ${(f)"$(_zpun_collect_outdated)"} )
+  if (( ! have_results )); then
+    rows=$(_zpun_collect_outdated)
+    incomplete=$?
+    outdated=( ${(f)rows} )
+  fi
 
   if (( _ZPUN_INTERRUPTED )); then
     # Whatever was collected so far is partial, and there is no prompt to
@@ -486,7 +510,11 @@ _zpun_main() {
       _zpun_ui_present "${outdated[@]}"
     else
       _zpun_input_capture_end
-      (( now )) && _zpun_ui_info "All packages up to date."
+      if (( now && incomplete )); then
+        _zpun_ui_info "No updates found, but some package managers could not be checked."
+      elif (( now )); then
+        _zpun_ui_info "All packages up to date."
+      fi
     fi
   fi
 
@@ -524,7 +552,8 @@ _zpun_preexec_mark() {
 # _zpun_precmd_nag — one-shot precmd hook registered by _zpun_main_deferred.
 #
 # Pending file format (written atomically by the background subshell):
-#   "ok"          — scan completed, no updates available
+#   "ok"          — scan completed, no updates available. A second line,
+#                   "incomplete", if a manager's scan failed; only --now asks.
 #   "err"         — scan failed or was interrupted
 #   <TSV lines>   — scan completed, updates available (manager\tname\tcurrent\tlatest)
 #
@@ -747,11 +776,14 @@ _zpun_main_deferred() {
     trap '' HUP
 
     local results
+    integer _incomplete=0
     results=$(_zpun_collect_outdated)
+    _incomplete=$?
     if [[ -n $results ]]; then
       printf '%s' "$results" > "$_tmp"
     else
       print -r -- "ok" > "$_tmp"
+      (( _incomplete )) && print -r -- "incomplete" >> "$_tmp"
     fi
     mv "$_tmp" "$_pending" && _published=1
 

@@ -58,6 +58,19 @@ _zpun_ui_info()  { _zpun_ui_say dim "$*" ; }
 _zpun_ui_ok()    { _zpun_ui_say ok  "$*" ; }
 _zpun_ui_error() { _zpun_ui_say err "$*" >&2 ; }
 
+# _zpun_ui_stopped — the run ended early. _ZPUN_INTERRUPTED is 1 for Ctrl-C and
+# 2 when an upgrade's result was lost (see _zpun_run_cmd).
+_zpun_ui_stopped() {
+  emulate -L zsh
+  setopt local_options
+
+  if (( ${_ZPUN_INTERRUPTED:-0} == 2 )); then
+    _zpun_ui_info "Stopped. The remaining packages were not upgraded."
+  else
+    _zpun_ui_info "Stopped (Ctrl-C)."
+  fi
+}
+
 # _zpun_ui_status <message> — overwrite the current status line on stderr.
 # Used during provider scans to signal progress. Silent when stderr isn't a TTY
 # (so captured output in tests and command substitution stays clean).
@@ -483,7 +496,7 @@ _zpun_ui_prompt_and_upgrade() {
     y) _zpun_ui_upgrade_all "${lines[@]}" ;;
     n)
       if (( ${_ZPUN_INTERRUPTED:-0} )); then
-        _zpun_ui_info "Stopped (Ctrl-C)."
+        _zpun_ui_stopped
       else
         # Config global, set by _zpun_config_load.
         # shuck: disable=C006
@@ -586,13 +599,13 @@ _zpun_ui_upgrade_all() {
     pkg=${${(s:	:)line}[2]}
     cur=${${(s:	:)line}[3]}
     ver=${${(s:	:)line}[4]}
-    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
+    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_stopped; return; }
     _zpun_run_upgrade "$manager" "$pkg" "$ver" "$cur"
     rc=$?   # not `|| …`: see _zpun_run_cmd
     (( rc == 0 || ${_ZPUN_INTERRUPTED:-0} )) \
       || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
   done
-  (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
+  (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_stopped; return; }
   _zpun_ui_ok "Done."
 }
 
@@ -603,7 +616,7 @@ _zpun_ui_upgrade_individually() {
   local line manager pkg cur lat choice REPLY
   integer rc=0
   for line in "$@"; do
-    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
+    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_stopped; return; }
     manager=${${(s:	:)line}[1]}
     pkg=${${(s:	:)line}[2]}
     cur=${${(s:	:)line}[3]}
@@ -611,7 +624,7 @@ _zpun_ui_upgrade_individually() {
 
     _zpun_ui_read_choice "update ${manager} ${pkg} ${cur} → ${lat}? [Y/n]" "yn" "y"
     choice=$REPLY
-    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
+    (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_stopped; return; }
     if [[ $choice == y ]]; then
       _zpun_run_upgrade "$manager" "$pkg" "$lat" "$cur"
       rc=$?   # not `|| …`: see _zpun_run_cmd
@@ -619,7 +632,7 @@ _zpun_ui_upgrade_individually() {
         || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
     fi
   done
-  (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
+  (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_stopped; return; }
   _zpun_ui_ok "Done."
 }
 

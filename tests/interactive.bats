@@ -1003,3 +1003,88 @@ ZSH_PKG_UPDATE_NAG_BACKGROUND=0 _zpun_dispatch"
     [ "$(tr -d '\n' <<< "$output")" = PTY_DONE ] || { echo "$setup: $output"; return 1; }
   done
 }
+
+# The lock covers the upgrades too, not only the scan it waited for.
+@test "--now holds the lock while it upgrades with results it waited for" {
+  run run_plugin_tty "$_STUBS$_BG_SCAN
+_zpun_run_upgrade() { print -r -- LOCK:\$(ls \$(_zpun_state_dir)/lock.d) }" \
+    'P1> ' $'touch $TMP_DIR/waiting; zsh-pkg-update-nag --now\n' \
+    'STATUS:Waiting*Update all*›' y \
+    'P2> ' $'print AFTER""WARDS:$(ls $(_zpun_state_dir))\n' \
+    'P3> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"LOCK:owner."* ]] || return 1
+  [[ "${output##*AFTERWARDS:}" != *"lock.d"* ]] || return 1
+}
+
+@test "--now does not prompt if another shell takes the lock as the wait ends" {
+  run run_plugin_tty "$_STUBS$_BG_SCAN
+functions -c _zpun_wait_for_own_scan _real_wait
+_zpun_wait_for_own_scan() {
+  _real_wait
+  local rc=\$?
+  mkdir \$(_zpun_state_dir)/lock.d; : > \$(_zpun_state_dir)/lock.d/owner.other
+  return \$rc
+}" \
+    'P1> ' $'touch $TMP_DIR/waiting; zsh-pkg-update-nag --now; st\n' \
+    'STATUS:Waiting*TTY(OK|BAD)*P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Another shell is checking"*"TTYOK"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
+  # The results are not lost: they arrive as a notice.
+  [[ "$output" == *"1 update available"* ]] || return 1
+}
+
+# Suspending here would leave this shell believing its input is still captured.
+@test "Ctrl-Z while --now waits does nothing: the wait goes on to the prompt" {
+  run run_plugin_tty "$_STUBS$_BG_SCAN" \
+    'P1> ' $'touch $TMP_DIR/waiting; zsh-pkg-update-nag --now; print CAP""TURE:${+_ZPUN_TTY_SAVED}; st\n' \
+    'STATUS:Waiting' $'\032' \
+    'Update all*›' n \
+    'CAPTURE:*TTY(OK|BAD)*P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"CAPTURE:0"*"TTYOK"* ]] || return 1
+  [[ "$output" != *"suspended"* ]] || return 1
+}
+
+@test "Ctrl-Z then fg, result unknown: says so and starts nothing else" {
+  _brew_slow
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\032' \
+    'P2> ' $'chmod 500 $(_zpun_state_dir); fg\n' \
+    'P3> ' $'chmod 700 $(_zpun_state_dir)\n' \
+    'P4> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"END:gh"*"could not tell"* ]] || return 1
+  [[ "$output" != *"START:foo"* ]] || return 1
+  [[ "$output" != *"Ctrl-C"* ]] || return 1
+}
+
+# _BROKEN — rc text: npm's scan fails, everything else is off.
+_BROKEN='
+for m in brew pnpm bun uv gem cargo; do typeset -g zsh_pkg_update_nag_$m=off; done
+_zpun_timeout_prefix() { print false }
+'
+
+@test "--now does not claim everything is up to date when a scan failed" {
+  run run_plugin_tty "$_BROKEN" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not be checked"* ]] || return 1
+  [[ "$output" != *"up to date"* ]] || return 1
+}
+
+@test "--now does not claim that either when the scan it waited for failed" {
+  run run_plugin_tty "$_BROKEN
+functions -c _zpun_collect_outdated _real_collect
+_zpun_collect_outdated() { sleep 2; _real_collect }
+_zpun_dispatch" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not be checked"* ]] || return 1
+  [[ "$output" != *"up to date"* ]] || return 1
+}
