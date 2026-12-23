@@ -835,6 +835,29 @@ _WAIT_WORKER='
   [[ "$output" == *"LOCK_FREE"* ]]
 }
 
+@test "background scan outlives its terminal: HUP is ignored" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    local dir=\$(_zpun_state_dir)
+    _zpun_collect_outdated() {
+      print started > \$dir/started
+      integer n=0
+      while [[ ! -e \$dir/go ]] && (( n++ < 100 )); do sleep 0.05; done
+      print -r -- \$'brew\tgh\t2.60.0\t2.62.0'
+    }
+    _zpun_main_deferred
+    integer i=0
+    while [[ ! -s \$dir/started ]] && (( i++ < 50 )); do sleep 0.1; done
+    kill -HUP \$_ZPUN_SCAN_IN_FLIGHT
+    sleep 0.2
+    touch \$dir/go
+    ${_WAIT_PENDING}
+    cat \$(_zpun_pending_path)
+  "
+  [ "$status" -eq 0 ]
+  [ "$output" = $'brew\tgh\t2.60.0\t2.62.0' ]
+}
+
 # ---------------------------------------------------------------------------
 # Auto-run dispatch (_zpun_dispatch)
 #

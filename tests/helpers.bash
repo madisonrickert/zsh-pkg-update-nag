@@ -28,6 +28,8 @@ teardown_env() {
 # run_plugin_zsh <zsh -c args…> — invoke zsh in a way that sources the plugin.
 # We bypass interactive guards by sourcing the library files directly and
 # calling functions rather than relying on the source-time auto-run.
+# stdin is empty, so a prompt that shouldn't be there fails the test instead
+# of waiting for a key.
 run_plugin_zsh() {
   env -i HOME="$HOME" PATH="$PATH" TERM=xterm-256color \
     ZDOTDIR="$TMP_DIR" \
@@ -61,7 +63,7 @@ run_plugin_zsh() {
       source '$ZPUN_PLUGIN_ROOT/lib/min_age.zsh'
       _zpun_config_load
       $1
-    "
+    " < /dev/null
 }
 
 # run_plugin_pty <zsh script> [typeahead answer] — like run_plugin_zsh, but

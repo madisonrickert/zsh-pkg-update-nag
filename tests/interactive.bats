@@ -122,6 +122,46 @@ _zpun_tty_apply() {
   [[ "$output" != *"UPGRADED"* ]] || return 1
 }
 
+@test "Ctrl-C at the last per-package prompt says stopped, not done" {
+  run run_plugin_tty "$_STUBS" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update brew*\]' n \
+    'update npm*\]' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"Done."* ]] || return 1
+}
+
+# _SLOW_UPGRADE — rc text: an upgrader that Ctrl-C kills.
+_SLOW_UPGRADE='
+_zpun_run_upgrade() { print -r -- "UPGRADING:$2"; sleep 3 }
+'
+
+@test "Ctrl-C during an upgrade, after Y: the next one does not start" {
+  run run_plugin_tty "$_STUBS$_SLOW_UPGRADE" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'UPGRADING:gh' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"UPGRADING:foo"* ]] || return 1
+}
+
+@test "Ctrl-C during an upgrade, after s: the next one is not offered" {
+  run run_plugin_tty "$_STUBS$_SLOW_UPGRADE" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update brew*\]' y \
+    'UPGRADING:gh' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"update npm"* ]] || return 1
+}
+
 # ---------------------------------------------------------------------------
 # `exec zsh` replaces the shell but keeps its PID and its running scan
 # ---------------------------------------------------------------------------
@@ -255,6 +295,18 @@ POWERLEVEL9K_INSTANT_PROMPT=quiet" \
 @test "sourced by hand mid-session: the notice" {
   run run_plugin_tty "$_STUBS$_DISPATCH_READY
 print -r -- _dispatch_ready > \$TMP_DIR/late.zsh" \
+    'P1> ' $'source $TMP_DIR/late.zsh\n' \
+    '(P2> |Update all)'
+  _assert_notice
+}
+
+# The startup load found nothing due, so its answer was never used up.
+@test "loaded at startup, then sourced again by hand: the notice" {
+  run run_plugin_tty "$_STUBS$_DISPATCH_READY
+mkdir -p \$(_zpun_state_dir)
+_zpun_rate_limit_stamp
+_zpun_dispatch
+print -r -- 'rm -f \$(_zpun_rate_limit_stamp_path); _dispatch_ready' > \$TMP_DIR/late.zsh" \
     'P1> ' $'source $TMP_DIR/late.zsh\n' \
     '(P2> |Update all)'
   _assert_notice
