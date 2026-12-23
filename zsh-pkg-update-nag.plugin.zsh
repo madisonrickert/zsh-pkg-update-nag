@@ -188,6 +188,15 @@ _zpun_timeout_prefix() {
 # goes to that group alone. An upgrader that catches it and exits by itself
 # (Homebrew exits 130, others 0) then looks like any other result from here.
 # The subshell is in the same group, so its trap sees the signal too.
+#
+# Ctrl-Z stops that group, and zsh moves the rest of this run into a second
+# process that `fg` continues once the command has finished. Two things follow:
+#   - That process never learns the command's status: its $? stays "stopped"
+#     (128 + SIGTSTP). So a subshell that was continued leaves the real status
+#     in a file.
+#   - zsh loses track of the stopped command, and `fg` skips it, if a function
+#     on the way here is called as `fn || …`. This function, its callers and
+#     theirs therefore read $? on the next line instead.
 _zpun_run_cmd() {
   emulate -L zsh
   setopt local_options
@@ -195,9 +204,23 @@ _zpun_run_cmd() {
   (( ${_ZPUN_INTERRUPTED:-0} )) && return 130
   _zpun_ui_info "→ $*"
 
-  integer hit=0 rc=0
-  ( trap 'hit=1' INT; "$@"; rc=$?; (( hit )) && exit 130; exit $rc )
+  integer hit=0 continued=0 rc=0
+  local status_file=$(_zpun_state_dir)/upgrade_status.$$
+  [[ -e $status_file ]] && rm -f "$status_file"
+  (
+    trap 'hit=1' INT
+    trap 'continued=1' CONT
+    "$@"
+    rc=$?
+    (( hit )) && rc=130
+    (( continued )) && { print -r -- $rc > "$status_file" } 2>/dev/null
+    exit $rc
+  )
   rc=$?
+  if [[ -e $status_file ]]; then
+    rc=$(<"$status_file")
+    rm -f "$status_file"
+  fi
   (( rc == 130 && ${+_ZPUN_INTERRUPTED} )) && _ZPUN_INTERRUPTED=1
   return $rc
 }
@@ -298,7 +321,11 @@ _zpun_run_upgrade() {
     *)    _zpun_ui_error "unknown manager: $manager"; return 2 ;;
   esac
 
-  _zpun_run_cmd "${cmd[@]}" || return
+  # Not `|| return`: see _zpun_run_cmd.
+  integer rc=0
+  _zpun_run_cmd "${cmd[@]}"
+  rc=$?
+  (( rc == 0 )) || return $rc
 
   # A bun prerelease (hyphen ahead of any +build) needs a second command to
   # save its `^` range: bun stops listing a global pinned to an exact
@@ -307,7 +334,9 @@ _zpun_run_upgrade() {
   # user approved. Checked inline: min_age.zsh isn't loaded here by default.
   if [[ $manager == bun && ${version%%+*} == *-* ]]; then
     cmd=(bun add -g "${pkg}@^${version}")
-    _zpun_run_cmd "${cmd[@]}" || _zpun_ui_error "  installed ${pkg} ${version}, but bun could not save its version range; later prereleases may not be listed"
+    _zpun_run_cmd "${cmd[@]}"
+    rc=$?
+    (( rc == 0 )) || _zpun_ui_error "  installed ${pkg} ${version}, but bun could not save its version range; later prereleases may not be listed"
   fi
   return 0
 }

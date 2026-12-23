@@ -580,14 +580,16 @@ _zpun_ui_upgrade_all() {
   setopt local_options
 
   local line manager pkg cur ver
+  integer rc=0
   for line in "$@"; do
     manager=${${(s:	:)line}[1]}
     pkg=${${(s:	:)line}[2]}
     cur=${${(s:	:)line}[3]}
     ver=${${(s:	:)line}[4]}
     (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
-    _zpun_run_upgrade "$manager" "$pkg" "$ver" "$cur" \
-      || (( ${_ZPUN_INTERRUPTED:-0} )) \
+    _zpun_run_upgrade "$manager" "$pkg" "$ver" "$cur"
+    rc=$?   # not `|| …`: see _zpun_run_cmd
+    (( rc == 0 || ${_ZPUN_INTERRUPTED:-0} )) \
       || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
   done
   (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
@@ -599,6 +601,7 @@ _zpun_ui_upgrade_individually() {
   setopt local_options
 
   local line manager pkg cur lat choice REPLY
+  integer rc=0
   for line in "$@"; do
     (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     manager=${${(s:	:)line}[1]}
@@ -610,8 +613,9 @@ _zpun_ui_upgrade_individually() {
     choice=$REPLY
     (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     if [[ $choice == y ]]; then
-      _zpun_run_upgrade "$manager" "$pkg" "$lat" "$cur" \
-        || (( ${_ZPUN_INTERRUPTED:-0} )) \
+      _zpun_run_upgrade "$manager" "$pkg" "$lat" "$cur"
+      rc=$?   # not `|| …`: see _zpun_run_cmd
+      (( rc == 0 || ${_ZPUN_INTERRUPTED:-0} )) \
         || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
     fi
   done

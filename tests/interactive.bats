@@ -289,6 +289,127 @@ EOF_SCRIPT
   _assert_stopped
 }
 
+# ---------------------------------------------------------------------------
+# Ctrl-Z during an upgrade, then fg: that upgrade finishes, its real result
+# counts, and the run carries on.
+# ---------------------------------------------------------------------------
+
+# _brew_slow [<exit status>] — a stub brew that takes about 1.5 s.
+_brew_slow() {
+  _stub brew <<EOF_BREW
+#!/bin/bash
+echo "START:\$2"
+n=0; while [ \$n -lt 15 ]; do sleep 0.1; n=\$((n+1)); done
+echo "END:\$2"
+[ "\$2" != gh ] || exit ${1:-0}
+EOF_BREW
+}
+
+# _assert_carried_on — gh finished before foo started, and both finished.
+_assert_carried_on() {
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"END:gh"*"START:foo"*"END:foo"*"Done."* ]] || return 1
+}
+
+@test "Ctrl-Z then fg: the upgrade finishes and the next one follows" {
+  _brew_slow
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\032' \
+    'P2> ' $'fg\n' \
+    'P3> '
+  _assert_carried_on
+  [[ "$output" != *"upgrade failed"* ]] || return 1
+}
+
+@test "Ctrl-Z then fg: an upgrade that then fails is reported as failed" {
+  _brew_slow 3
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\032' \
+    'P2> ' $'fg\n' \
+    'P3> '
+  _assert_carried_on
+  [ "$(grep -c 'upgrade failed for brew gh' <<< "$output")" -eq 1 ]
+}
+
+@test "Ctrl-Z then fg, after s: the next one is offered" {
+  _brew_slow
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update brew gh*\]' y \
+    'START:gh' $'\032' \
+    'P2> ' $'fg\n' \
+    'update brew foo*\]' y \
+    'P3> '
+  _assert_carried_on
+  [[ "$output" != *"upgrade failed"* ]] || return 1
+}
+
+@test "Ctrl-Z then fg, twice on one upgrade and once on the next" {
+  _brew_slow
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\032' \
+    'P2> ' $'fg\n' \
+    'continued' $'\032' \
+    'P3> ' $'fg\n' \
+    'START:foo' $'\032' \
+    'P4> ' $'fg\n' \
+    'P5> '
+  _assert_carried_on
+  [[ "$output" != *"upgrade failed"* ]] || return 1
+}
+
+@test "Ctrl-Z, fg, then Ctrl-C: the run stops" {
+  _brew_on_int ""
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\032' \
+    'P2> ' $'fg\n' \
+    'continued' $'\003' \
+    'P3> '
+  _assert_stopped
+}
+
+@test "session start, Ctrl-Z then fg: the run carries on" {
+  _brew_slow
+  run run_plugin_tty "$_REAL
+_zpun_dispatch
+while [[ ! -e \$(_zpun_pending_path) ]]; do sleep 0.05; done" \
+    'Update all*›' y \
+    'START:gh' $'\032' \
+    'P1> ' $'fg\n' \
+    'P2> '
+  _assert_carried_on
+  [[ "$output" != *"upgrade failed"* ]] || return 1
+}
+
+@test "Ctrl-Z then fg during bun's first command: the second still runs" {
+  _stub bun <<'EOF_BUN'
+#!/bin/bash
+echo "START:$3"
+n=0; while [ $n -lt 15 ]; do sleep 0.1; n=$((n+1)); done
+echo "END:$3"
+EOF_BUN
+  run run_plugin_tty "path=( \$TMP_DIR/bin \$path )
+_zpun_still_installed() { return 0 }
+_zpun_collect_outdated() { print -r -- \$'bun\tfoo\t1.0.0\t2.0.0-beta.2' }" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:' $'\032' \
+    'P2> ' $'fg\n' \
+    'P3> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"END:foo@2.0.0-beta.2"*"START:foo@^2.0.0-beta.2"*"Done."* ]] || return 1
+  [[ "$output" != *"failed"* ]] || return 1
+}
+
 @test "an upgrader's own question is answered from the terminal" {
   _stub brew <<'EOF_BREW'
 #!/bin/bash
