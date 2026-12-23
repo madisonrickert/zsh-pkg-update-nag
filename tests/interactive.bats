@@ -168,13 +168,6 @@ _zpun_run_upgrade() { print -r -- "UPGRADING:$2"; sleep 3 }
 # group only, so how the upgrader exits is all the shell itself gets to see.
 # ---------------------------------------------------------------------------
 
-# _stub <command> — install stdin as an executable ahead of the fixtures.
-_stub() {
-  mkdir -p "$TMP_DIR/bin"
-  cat > "$TMP_DIR/bin/$1"
-  chmod +x "$TMP_DIR/bin/$1"
-}
-
 # _REAL — rc text: a scan that finds two brew updates; stubs come first.
 _REAL='
 path=( $TMP_DIR/bin $path )
@@ -324,6 +317,7 @@ _zpun_collect_outdated() { print -r -- $'\''bun\tbaz\t2.0.0-beta.1\t2.0.0-beta.2
 @test "Ctrl-C during bun's first command: the second does not run" {
   _stub bun <<'EOF_BUN'
 #!/bin/bash
+[ "$1" = pm ] && echo '└── baz@2.0.0-beta.1'
 [ "$1" = add ] || exit 0
 trap 'exit 0' INT
 echo "START:$3"
@@ -342,6 +336,7 @@ EOF_BUN
 @test "Ctrl-C between bun's two commands: the second does not run" {
   _stub bun <<'EOF_BUN'
 #!/bin/bash
+[ "$1" = pm ] && echo '└── baz@2.0.0-beta.1'
 [ "$1" = add ] && echo "START:$3"
 exit 0
 EOF_BUN
@@ -690,4 +685,75 @@ print -r -- 'rm -f \$(_zpun_rate_limit_stamp_path); _dispatch_ready' > \$TMP_DIR
     'P1> ' $'source $TMP_DIR/late.zsh\n' \
     '(P2> |Update all)'
   _assert_notice
+}
+
+# ---------------------------------------------------------------------------
+# A prompt can sit open while the package is upgraded somewhere else
+# ---------------------------------------------------------------------------
+
+# _NPM_ELSEWHERE — rc text: npm offers foo 1.0.0 → 1.1.0, and foo is upgraded
+# to 1.2.0 by hand while the question is on screen.
+_NPM_ELSEWHERE='
+path=( $TMP_DIR/bin $path )
+print 1.0.0 > $TMP_DIR/installed
+_zpun_collect_outdated() { print -r -- $'\''npm\tfoo\t1.0.0\t1.1.0'\'' }
+functions -c _zpun_ui_read_choice _real_read_choice
+_zpun_ui_read_choice() {
+  [[ $1 == *"$_CHANGE_AT"* ]] && print 1.2.0 > $TMP_DIR/installed
+  _real_read_choice "$@"
+}
+'
+
+# _stub_npm — npm whose one global, foo, has its version in $TMP_DIR/installed.
+_stub_npm() {
+  _stub npm <<EOF_NPM
+#!/bin/bash
+case "\$1" in
+  ls) echo "/p/lib:lib@"; echo "/p/lib/node_modules/foo:foo@\$(cat $TMP_DIR/installed)" ;;
+  install) echo "\${3##*@}" > $TMP_DIR/installed ;;
+esac
+EOF_NPM
+}
+
+@test "answering an old prompt with y does not downgrade" {
+  _stub_npm
+  run run_plugin_tty "$_NPM_ELSEWHERE
+_CHANGE_AT='Update all'" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"foo is now 1.2.0, skipped"* ]] || return 1
+  [ "$(cat "$TMP_DIR/installed")" = "1.2.0" ]
+}
+
+@test "answering an old per-package prompt with y does not downgrade" {
+  _stub_npm
+  run run_plugin_tty "$_NPM_ELSEWHERE
+_CHANGE_AT='update npm foo'" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update npm foo*\]' y \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"foo is now 1.2.0, skipped"* ]] || return 1
+  [ "$(cat "$TMP_DIR/installed")" = "1.2.0" ]
+}
+
+@test "Ctrl-C while the installed version is being checked installs nothing" {
+  _stub npm <<'EOF_NPM'
+#!/bin/bash
+case "$1" in
+  ls) echo CHECKING >&2; echo CHECKING > /dev/tty; sleep 3; echo "/p/lib/node_modules/foo:foo@1.0.0" ;;
+  install) echo "START:foo" ;;
+esac
+EOF_NPM
+  run run_plugin_tty "
+path=( \$TMP_DIR/bin \$path )
+_zpun_collect_outdated() { print -r -- \$'npm\tfoo\t1.0.0\t1.1.0' }" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'CHECKING' $'\003' \
+    'P2> '
+  _assert_stopped
 }

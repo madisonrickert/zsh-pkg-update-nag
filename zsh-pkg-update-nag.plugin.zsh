@@ -202,8 +202,39 @@ _zpun_run_cmd() {
   return $rc
 }
 
+# _zpun_still_installed <manager> <package> <current> — 0 if <current> is
+# still what's installed. Otherwise says why the package is skipped and
+# returns 1. A prompt can sit open while the package is upgraded elsewhere, and
+# installing the scan's exact version would then downgrade it. A list we can't
+# read is a reason to skip too: installing blind could do the same.
+_zpun_still_installed() {
+  emulate -L zsh
+  setopt local_options
+
+  local manager=$1 pkg=$2 current=$3 installed
+  integer rc=0
+  # Sourced inside the substitution, so nothing is added to the user's shell.
+  installed=$(source "$_ZPUN_DIR/lib/providers/${manager}.zsh" \
+    && "_zpun_installed_version_${manager}" "$pkg" < /dev/null)
+  rc=$?
+  (( ${_ZPUN_INTERRUPTED:-0} )) && return 1
+  case $rc in
+    0)
+      [[ $installed == "$current" ]] && return 0
+      _zpun_ui_info "  ${pkg} is now ${installed}, skipped"
+      ;;
+    1) _zpun_ui_info "  ${pkg} is no longer installed, skipped" ;;
+    *) _zpun_ui_error "  could not read the installed version of ${pkg}, skipped" ;;
+  esac
+  return 1
+}
+
 # _zpun_run_upgrade — execute a single upgrade command array-style.
-# Arguments: <manager> <package> [<version>]
+# Arguments: <manager> <package> [<version> [<current>]]
+# With <current>, the version the scan found installed, a package that has
+# changed since is skipped, for the managers that would install an older version
+# over a newer one. brew and cargo take no version from us, and gem keeps the
+# newer version beside the older. A skip is not a failure: it returns 0.
 # When version is provided, npm/pnpm/bun/uv/gem pin to that exact version.
 # A bun prerelease then takes a second command that saves its version range.
 # When omitted, those fall back to latest-tracking commands.
@@ -216,8 +247,13 @@ _zpun_run_upgrade() {
   emulate -L zsh
   setopt local_options
 
-  local manager=$1 pkg=$2 version=${3:-}
+  local manager=$1 pkg=$2 version=${3:-} current=${4:-}
   local -a cmd
+
+  if [[ -n $version && -n $current && $manager == (npm|pnpm|bun|uv) ]]; then
+    _zpun_still_installed "$manager" "$pkg" "$current" || return 0
+  fi
+
   case $manager in
     brew)
       # Homebrew defaults to ask-mode: `brew upgrade` prints the plan and

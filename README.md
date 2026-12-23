@@ -26,6 +26,8 @@ A zsh plugin that surfaces outdated global packages at the start of a shell sess
 
 Ctrl-C stops the whole run, at a prompt or during an upgrade: packages that haven't started are left alone.
 
+Your answer can come long after the scan. So right before installing an npm, pnpm, bun or uv package, the plugin checks which version is installed now, and skips the package if that changed (`foo is now 1.2.0, skipped`). It also skips a package you've removed since, or one whose installed version it can't read. This reads each manager's local list, with no network calls: about 0.2 to 0.4 s per npm package, and under 0.1 s for the others. Homebrew, RubyGems and cargo don't need it, because accepting an old offer there can't replace a newer version with an older one.
+
 Scans run in the background and often finish after your first prompt. When that happens you get the same list as a notice instead, and `zsh-pkg-update-nag --now` brings up the prompt.
 
 Supports **Homebrew** (formulae and casks), **npm (global)**, **pnpm (global)**, **bun (global)**, **uv tools**, **RubyGems**, and **cargo** (via [`cargo-update`](https://crates.io/crates/cargo-update)). Each manager is independently configurable as `all`, `off`, or an explicit allowlist.

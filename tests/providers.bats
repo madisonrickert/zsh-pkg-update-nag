@@ -306,3 +306,93 @@ teardown() { teardown_env ; }
   [ "$status" -ne 0 ]
   [ -z "$output" ]
 }
+
+# ---------------------------------------------------------------------------
+# _zpun_installed_version_<m>: what is installed right now, from the manager's
+# own local listing. 1 = not in the list, 2 = no usable list.
+# ---------------------------------------------------------------------------
+
+# _installed <manager> <package>… — print "<version>|<status>" for each.
+_installed() {
+  local m=$1; shift
+  PATH="$TMP_DIR/bin:$PATH" run_plugin_zsh "
+    local v p
+    for p in $*; do v=\$(_zpun_installed_version_$m \$p); print -r -- \"\$v|\$?\"; done
+  "
+}
+
+@test "installed version, npm: exact names, scopes, links, and a non-zero exit" {
+  _stub npm <<'EOF'
+#!/bin/bash
+[ "$*" = "ls -g --depth=0 --parseable --long" ] || exit 9
+cat <<'OUT'
+/p/lib:lib@
+/p/lib/node_modules/@types/node:@types/node@20.0.0
+/p/lib/node_modules/foo-bar:foo-bar@3.0.0
+/p/lib/node_modules/foo:foo@1.0.0-rc.1
+/p/lib/node_modules/linked:linked@4.0.0:/src/linked
+OUT
+exit 1
+EOF
+  run _installed npm foo foo-bar @types/node node linked lib
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1.0.0-rc.1|0\n3.0.0|0\n20.0.0|0\n|1\n4.0.0|0\n|1' ]
+}
+
+@test "installed version, pnpm: every project in the list counts" {
+  _stub pnpm <<'EOF'
+#!/bin/bash
+[ "$*" = "ls -g --depth=0 --json" ] || exit 9
+cat <<'OUT'
+[{"path":"/a","dependencies":{"foo-bar":{"version":"3.0.0"}}},
+ {"path":"/b"},
+ {"path":"/c","dependencies":{"@types/node":{"version":"20.0.0"},"foo":{"version":"1.0.0"}}}]
+OUT
+EOF
+  run _installed pnpm foo @types/node node
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1.0.0|0\n20.0.0|0\n|1' ]
+}
+
+@test "installed version, bun: reads the tree, in color or not" {
+  _stub bun <<'EOF'
+#!/bin/bash
+[ "$*" = "pm ls -g" ] && [ -z "$FORCE_COLOR" ] && [ "$NO_COLOR" = 1 ] || exit 9
+cat <<'OUT'
+/home/me/.bun/install/global node_modules (3)
+├── @types/node@20.0.0
+├── foo-bar@3.0.0
+└── foo@1.0.0
+OUT
+EOF
+  run _installed bun foo @types/node node
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1.0.0|0\n20.0.0|0\n|1' ]
+}
+
+@test "installed version, uv: skips the executables under each tool" {
+  _stub uv <<'EOF'
+#!/bin/bash
+[ "$*" = "tool list" ] || exit 9
+cat <<'OUT'
+foo-bar v3.0.0
+- foo
+- foo-bar
+ruff v0.6.0
+- ruff
+OUT
+EOF
+  run _installed uv ruff foo-bar foo
+  [ "$status" -eq 0 ]
+  [ "$output" = $'0.6.0|0\n3.0.0|0\n|1' ]
+}
+
+@test "installed version: a listing that fails is not the same as not installed" {
+  local m
+  for m in npm pnpm bun uv; do
+    printf '#!/bin/bash\necho broken >&2\nexit 1\n' | _stub "$m"
+    run _installed "$m" foo
+    [ "$status" -eq 0 ] || return 1
+    [ "${lines[${#lines[@]}-1]}" = "|2" ] || return 1
+  done
+}

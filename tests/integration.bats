@@ -201,6 +201,83 @@ teardown() { teardown_env ; }
   [[ "$output" != *"--cooldown"* ]] || return 1
 }
 
+# ---------------------------------------------------------------------------
+# Before installing an exact version, check the scan's row still holds
+# ---------------------------------------------------------------------------
+
+# _recheck <npm ls line> — upgrade foo 1.0.0 → 1.1.0, then bar, with an npm
+# that lists the given line and bar 1.0.0.
+_recheck() {
+  _stub npm <<EOF_NPM
+#!/bin/bash
+case "\$1" in
+  ls) printf '%s\n' "$1" "/p/bar:bar@1.0.0" ;;
+  install) echo "RAN:\$3" ;;
+esac
+EOF_NPM
+  PATH="$TMP_DIR/bin:$PATH" run_plugin_zsh "
+    NO_COLOR=1
+    _zpun_ui_upgrade_all \$'npm\tfoo\t1.0.0\t1.1.0' \$'npm\tbar\t1.0.0\t1.1.0'
+  "
+}
+
+@test "re-check: an unchanged package is upgraded" {
+  run _recheck "/p/foo:foo@1.0.0"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RAN:foo@1.1.0"*"RAN:bar@1.1.0"*"Done."* ]] || return 1
+}
+
+@test "re-check: a package that changed is skipped, and the rest go on" {
+  run _recheck "/p/foo:foo@1.2.0"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"foo is now 1.2.0, skipped"*"RAN:bar@1.1.0"*"Done."* ]] || return 1
+  [[ "$output" != *"RAN:foo"* ]] || return 1
+  [[ "$output" != *"upgrade failed"* ]] || return 1
+}
+
+@test "re-check: a package that was removed is not reinstalled" {
+  run _recheck "/p/other:other@1.0.0"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"foo is no longer installed, skipped"*"RAN:bar@1.1.0"* ]] || return 1
+  [[ "$output" != *"RAN:foo"* ]] || return 1
+}
+
+@test "re-check: an unreadable list skips the package and says so" {
+  printf '#!/bin/bash\n[ "$1" = install ] && echo "RAN:$3"\nexit 1\n' | _stub npm
+  PATH="$TMP_DIR/bin:$PATH" run run_plugin_zsh "
+    NO_COLOR=1
+    _zpun_run_upgrade npm foo 1.1.0 1.0.0
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read the installed version of foo, skipped"* ]] || return 1
+  [[ "$output" != *"RAN:"* ]] || return 1
+}
+
+@test "re-check: pnpm, bun and uv are checked too" {
+  local m
+  printf '#!/bin/bash\n[ "$1" = ls ] && echo '"'"'[{"dependencies":{"foo":{"version":"1.2.0"}}}]'"'"' || echo "RAN:$*"\n' | _stub pnpm
+  printf '#!/bin/bash\n[ "$1" = pm ] && echo "└── foo@1.2.0" || echo "RAN:$*"\n' | _stub bun
+  printf '#!/bin/bash\n[ "$2" = list ] && echo "foo v1.2.0" || echo "RAN:$*"\n' | _stub uv
+  for m in pnpm bun uv; do
+    PATH="$TMP_DIR/bin:$PATH" run run_plugin_zsh "NO_COLOR=1; _zpun_run_upgrade $m foo 1.1.0 1.0.0"
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" == *"foo is now 1.2.0, skipped"* ]] || return 1
+    [[ "$output" != *"RAN:"* ]] || return 1
+  done
+}
+
+# None of these can be downgraded by us: brew and cargo take no version, and
+# gem keeps the newer version beside the older one.
+@test "re-check: brew, cargo and gem run only their upgrade command" {
+  local m
+  for m in brew cargo gem; do
+    printf '#!/bin/bash\necho "RAN:$*"\n' | _stub "$m"
+    PATH="$TMP_DIR/bin:$PATH" run run_plugin_zsh "NO_COLOR=1; _zpun_run_upgrade $m foo 1.1.0 1.0.0"
+    [ "$status" -eq 0 ] || return 1
+    [ "$(grep -c '^RAN:' <<< "$output")" -eq 1 ] || return 1
+  done
+}
+
 @test "_zpun_run_upgrade brew leaves Homebrew's own confirmation alone by default" {
   # Brew asks only when the plan exceeds the named package, so those prompts
   # carry information the nag summary can't — the default must not skip them.

@@ -103,6 +103,15 @@ OUT
         ;;
     esac
     ;;
+  ls)
+    # What's installed now: the "current" column of the default `outdated`.
+    cat <<'OUT'
+/tmp/npm-prefix/lib:lib@
+/tmp/npm-prefix/lib/node_modules/pnpm:pnpm@9.0.0
+/tmp/npm-prefix/lib/node_modules/typescript:typescript@5.4.0
+OUT
+    exit 0
+    ;;
   install)
     echo "npm fixture installed: $*"
     exit 0
