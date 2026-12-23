@@ -236,6 +236,27 @@ teardown() { teardown_env ; }
   [ -z "$output" ]
 }
 
+# _allowlisted <value> — an allowlist given as a string, as an exported
+# variable has to be. Prints the brew rows that pass.
+_allowlisted() {
+  run_plugin_zsh "zsh_pkg_update_nag_brew=$1; _zpun_provider_brew | cut -f1"
+}
+
+@test "allowlist as a string: several names, however they are separated" {
+  local v
+  for v in "'gh fd'" "\$'gh\tfd'" "\$'  gh \t\n fd '"; do
+    run _allowlisted "$v"
+    [ "$status" -eq 0 ]
+    [ "$output" = $'gh\nfd' ] || { echo "$v -> $output"; return 1; }
+  done
+}
+
+@test "allowlist as a string: one name" {
+  run _allowlisted gh
+  [ "$status" -eq 0 ]
+  [ "$output" = gh ]
+}
+
 @test "allowlist filters brew results" {
   run run_plugin_zsh "zsh_pkg_update_nag_brew=(gh); _zpun_config_load; _zpun_provider_brew"
   [ "$status" -eq 0 ]

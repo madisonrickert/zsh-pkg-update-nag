@@ -89,7 +89,9 @@ _zpun_manager_allowlist() {
     return 0
   fi
   # A scalar that isn't "all" or "off" is treated as a whitespace-separated list.
-  print -r -- "${as_string//[[:space:]]/$'\n'}"
+  local IFS=$' \t\n'
+  as_array=( ${=as_string} )
+  print -r -- "${(F)as_array}"
 }
 
 # _zpun_filter_by_allowlist <manager> — read TSV from stdin, drop rows whose
