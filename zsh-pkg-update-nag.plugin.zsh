@@ -179,6 +179,29 @@ _zpun_timeout_prefix() {
   fi
 }
 
+# _zpun_run_cmd <argv…> — announce and run one upgrade command. Returns its
+# status, or 130 if Ctrl-C arrived while it ran, whatever it returned itself.
+# On 130 it also sets _ZPUN_INTERRUPTED, if a run has declared it. Once that
+# flag is set, no further command starts.
+#
+# An interactive shell gives each command its own process group, and Ctrl-C
+# goes to that group alone. An upgrader that catches it and exits by itself
+# (Homebrew exits 130, others 0) then looks like any other result from here.
+# The subshell is in the same group, so its trap sees the signal too.
+_zpun_run_cmd() {
+  emulate -L zsh
+  setopt local_options
+
+  (( ${_ZPUN_INTERRUPTED:-0} )) && return 130
+  _zpun_ui_info "→ $*"
+
+  integer hit=0 rc=0
+  ( trap 'hit=1' INT; "$@"; rc=$?; (( hit )) && exit 130; exit $rc )
+  rc=$?
+  (( rc == 130 && ${+_ZPUN_INTERRUPTED} )) && _ZPUN_INTERRUPTED=1
+  return $rc
+}
+
 # _zpun_run_upgrade — execute a single upgrade command array-style.
 # Arguments: <manager> <package> [<version>]
 # When version is provided, npm/pnpm/bun/uv/gem pin to that exact version.
@@ -239,8 +262,7 @@ _zpun_run_upgrade() {
     *)    _zpun_ui_error "unknown manager: $manager"; return 2 ;;
   esac
 
-  _zpun_ui_info "→ ${cmd[*]}"
-  "${cmd[@]}" || return
+  _zpun_run_cmd "${cmd[@]}" || return
 
   # A bun prerelease (hyphen ahead of any +build) needs a second command to
   # save its `^` range: bun stops listing a global pinned to an exact
@@ -249,8 +271,7 @@ _zpun_run_upgrade() {
   # user approved. Checked inline: min_age.zsh isn't loaded here by default.
   if [[ $manager == bun && ${version%%+*} == *-* ]]; then
     cmd=(bun add -g "${pkg}@^${version}")
-    _zpun_ui_info "→ ${cmd[*]}"
-    "${cmd[@]}" || _zpun_ui_error "  installed ${pkg} ${version}, but bun could not save its version range; later prereleases may not be listed"
+    _zpun_run_cmd "${cmd[@]}" || _zpun_ui_error "  installed ${pkg} ${version}, but bun could not save its version range; later prereleases may not be listed"
   fi
   return 0
 }
@@ -266,12 +287,13 @@ _zpun_main() {
   _zpun_rate_limit_is_due || return 0
 
   _zpun_rate_limit_acquire_lock || return 0
-  # _ZPUN_INTERRUPTED is the trap → upgrade-loop signal: a Ctrl-C that hits
-  # mid-upgrade fires the trap (which cleans up state and disarms itself),
+  # _ZPUN_INTERRUPTED is the trap → upgrade-loop signal: a Ctrl-C between
+  # upgrades fires the trap (which cleans up state and disarms itself),
   # but control returns to the next loop iteration unless we explicitly
-  # check. The upgrade loops in lib/ui.zsh test this flag before each upgrade and
+  # check. The upgrade loops in lib/ui.zsh test this flag around each upgrade and
   # bail out instead of charging ahead with the next package. The prompts
-  # there set it themselves (see _zpun_ui_read_choice).
+  # there set it themselves (see _zpun_ui_read_choice), and so does
+  # _zpun_run_cmd for a Ctrl-C during an upgrade.
   typeset -g _ZPUN_INTERRUPTED=0
   # Safety net: if the user Ctrl-C's mid-scan or the shell exits during the
   # check, end the capture (restores the tty and replays any buffered

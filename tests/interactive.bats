@@ -162,6 +162,206 @@ _zpun_run_upgrade() { print -r -- "UPGRADING:$2"; sleep 3 }
   [[ "$output" != *"update npm"* ]] || return 1
 }
 
+# ---------------------------------------------------------------------------
+# The same with the plugin's real upgrade code and stub upgraders on PATH. In
+# an interactive shell the terminal sends Ctrl-C to the upgrader's process
+# group only, so how the upgrader exits is all the shell itself gets to see.
+# ---------------------------------------------------------------------------
+
+# _stub <command> — install stdin as an executable ahead of the fixtures.
+_stub() {
+  mkdir -p "$TMP_DIR/bin"
+  cat > "$TMP_DIR/bin/$1"
+  chmod +x "$TMP_DIR/bin/$1"
+}
+
+# _REAL — rc text: a scan that finds two brew updates; stubs come first.
+_REAL='
+path=( $TMP_DIR/bin $path )
+_zpun_collect_outdated() {
+  print -r -- $'\''brew\tgh\t1\t2'\''
+  print -r -- $'\''brew\tfoo\t1\t2'\''
+}
+'
+
+# _brew_on_int <trap action> — a stub brew that runs <trap action> on Ctrl-C.
+# An empty action leaves Ctrl-C to kill it.
+_brew_on_int() {
+  _stub brew <<EOF_BREW
+#!/bin/bash
+[ -z '$1' ] || trap '$1' INT
+echo "START:\$2"
+n=0; while [ \$n -lt 30 ]; do sleep 0.1; n=\$((n+1)); done
+echo "END:\$2"
+EOF_BREW
+}
+
+# _assert_stopped — the run ended at the first package, and says only that.
+_assert_stopped() {
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"START:foo"* ]] || return 1
+  [[ "$output" != *"upgrade failed"* ]] || return 1
+  [[ "$output" != *"Done."* ]] || return 1
+}
+
+@test "Ctrl-C, upgrader catches it and exits 0: the run stops" {
+  _brew_on_int 'exit 0'
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "Ctrl-C, upgrader catches it and exits 130: the run stops" {
+  _brew_on_int 'exit 130'
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "Ctrl-C kills the upgrader: the run stops" {
+  _brew_on_int ''
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "Ctrl-C twice, upgrader cleans up after the first: the run stops" {
+  _brew_on_int 'echo CLEANING; trap "exit 0" INT'
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'CLEANING' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "Ctrl-C after s, upgrader exits 0: the next one is not offered" {
+  _brew_on_int 'exit 0'
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update brew gh*\]' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+  [[ "$output" != *"update brew foo"* ]] || return 1
+}
+
+@test "Ctrl-C during the last upgrade, upgrader exits 0: stopped, not done" {
+  _brew_on_int 'exit 0'
+  run run_plugin_tty "$_REAL
+_zpun_collect_outdated() { print -r -- \$'brew\tgh\t1\t2' }" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "session start, Ctrl-C, upgrader exits 0: the run stops" {
+  _brew_on_int 'exit 0'
+  run run_plugin_tty "$_REAL
+_zpun_dispatch
+while [[ ! -e \$(_zpun_pending_path) ]]; do sleep 0.05; done" \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P1> '
+  _assert_stopped
+}
+
+@test "run from a script, Ctrl-C, upgrader exits 0: the run stops" {
+  _brew_on_int 'exit 0'
+  cat > "$TMP_DIR/script.zsh" <<EOF_SCRIPT
+source '$ZPUN_PLUGIN_ROOT/zsh-pkg-update-nag.plugin.zsh'
+TMP_DIR='$TMP_DIR'
+$_REAL
+zsh-pkg-update-nag --now
+EOF_SCRIPT
+  run run_plugin_tty "" \
+    'P1> ' $'zsh -f $TMP_DIR/script.zsh\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "an upgrader's own question is answered from the terminal" {
+  _stub brew <<'EOF_BREW'
+#!/bin/bash
+printf 'ASK:%s ' "$2"
+read -r answer
+echo "GOT:$2=$answer"
+EOF_BREW
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'ASK:gh' $'yes\n' \
+    'ASK:foo' $'no\n' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GOT:gh=yes"* ]] || return 1
+  [[ "$output" == *"GOT:foo=no"* ]] || return 1
+  [[ "$output" == *"Done."* ]] || return 1
+}
+
+# A bun prerelease takes two commands: the exact version, then its range.
+_BUN_PRERELEASE='
+path=( $TMP_DIR/bin $path )
+_zpun_collect_outdated() { print -r -- $'\''bun\tbaz\t2.0.0-beta.1\t2.0.0-beta.2'\'' }
+'
+
+@test "Ctrl-C during bun's first command: the second does not run" {
+  _stub bun <<'EOF_BUN'
+#!/bin/bash
+[ "$1" = add ] || exit 0
+trap 'exit 0' INT
+echo "START:$3"
+n=0; while [ $n -lt 30 ]; do sleep 0.1; n=$((n+1)); done
+EOF_BUN
+  run run_plugin_tty "$_BUN_PRERELEASE" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:baz@2.0.0-beta.2' $'\003' \
+    'P2> '
+  _assert_stopped
+  [[ "$output" != *"baz@^2.0.0-beta.2"* ]] || return 1
+}
+
+# The signal is sent as the first command returns, before the second starts.
+@test "Ctrl-C between bun's two commands: the second does not run" {
+  _stub bun <<'EOF_BUN'
+#!/bin/bash
+[ "$1" = add ] && echo "START:$3"
+exit 0
+EOF_BUN
+  run run_plugin_tty "$_BUN_PRERELEASE
+functions -c _zpun_run_cmd _real_run_cmd 2>/dev/null
+_zpun_run_cmd() {
+  _real_run_cmd \"\$@\"
+  local rc=\$?
+  [[ \"\$*\" == *baz@2.0.0-beta.2 ]] && kill -INT \$\$
+  return \$rc
+}" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:baz@2.0.0-beta.2' '' \
+    'P2> '
+  _assert_stopped
+  [[ "$output" != *"baz@^2.0.0-beta.2"* ]] || return 1
+  [[ "$output" == *"bun could not save its version range"* ]] || return 1
+}
+
 # A TRAPINT of the user's own that returns 0 tells zsh the signal was handled,
 # so an interrupted `read` would carry on and take the next key as the answer.
 # At session start no _zpun_main is around the prompt to set its own trap.
