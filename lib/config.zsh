@@ -63,7 +63,8 @@ _zpun_manager_enabled() {
   fi
 
   as_string=${(P)varname}
-  [[ $as_string == off || -z $as_string ]] && return 1
+  # Only whitespace names no package. It must not read as "no restriction".
+  [[ $as_string == off || -z ${as_string//[[:space:]]/} ]] && return 1
   return 0
 }
 

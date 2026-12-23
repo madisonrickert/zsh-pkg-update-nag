@@ -257,6 +257,11 @@ _allowlisted() {
   [ "$output" = gh ]
 }
 
+@test "allowlist as a string: only whitespace turns the manager off" {
+  run run_plugin_zsh "zsh_pkg_update_nag_brew=\$' \t '; _zpun_manager_enabled brew && echo ON || echo OFF"
+  [ "$output" = OFF ]
+}
+
 @test "allowlist filters brew results" {
   run run_plugin_zsh "zsh_pkg_update_nag_brew=(gh); _zpun_config_load; _zpun_provider_brew"
   [ "$status" -eq 0 ]
