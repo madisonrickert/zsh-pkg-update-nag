@@ -276,6 +276,26 @@ _zpun_run_upgrade() {
   return 0
 }
 
+# _zpun_retire_older_results — drop whatever this shell still has waiting to be
+# shown: its background scan's result, leftovers it adopted, and the hooks and
+# flags that would deliver them. For a foreground scan that has just completed
+# and is about to show a newer list. Files of other live shells are theirs.
+_zpun_retire_older_results() {
+  emulate -L zsh
+  setopt local_options
+
+  local pending=$(_zpun_pending_path)
+  local REPLY
+  # A background scan of ours can still be running only if it outlived the
+  # lock's stale limit. It leaves an "err" result, which is never shown.
+  _zpun_own_scan_pid "${pending:h}" && kill -TERM $REPLY 2>/dev/null
+  rm -f "$pending" "${_ZPUN_LEFTOVER_PENDING[@]}" 2>/dev/null
+  precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} )
+  preexec_functions=( ${preexec_functions:#_zpun_preexec_mark} )
+  unset _ZPUN_LEFTOVER_PENDING _ZPUN_PRECMD_ANNOUNCED _ZPUN_P10K_DEFERRED \
+    _ZPUN_AT_STARTUP _ZPUN_SCAN_IN_FLIGHT
+}
+
 # _zpun_main — orchestrate guard → rate-limit → collect → prompt → stamp.
 _zpun_main() {
   emulate -L zsh
@@ -312,16 +332,20 @@ _zpun_main() {
 
   if (( _ZPUN_INTERRUPTED )); then
     # Whatever was collected so far is partial, and there is no prompt to
-    # answer. The trap has already cleaned up; ending the capture is repeated
-    # in case the signal landed inside it.
+    # answer. Older results still waiting to be shown stay: nothing newer
+    # replaces them. The trap has already cleaned up; ending the capture is
+    # repeated in case the signal landed inside it.
     _zpun_input_capture_end
     _zpun_ui_info "Stopped (Ctrl-C)."
-  elif (( ${#outdated} )); then
-    # _zpun_ui_present owns the teardown: it ends the capture after its mode
-    # handler returns, replaying type-ahead onto the next prompt.
-    _zpun_ui_present "${outdated[@]}"
   else
-    _zpun_input_capture_end
+    _zpun_retire_older_results
+    if (( ${#outdated} )); then
+      # _zpun_ui_present owns the teardown: it ends the capture after its mode
+      # handler returns, replaying type-ahead onto the next prompt.
+      _zpun_ui_present "${outdated[@]}"
+    else
+      _zpun_input_capture_end
+    fi
   fi
 
   _zpun_rate_limit_stamp

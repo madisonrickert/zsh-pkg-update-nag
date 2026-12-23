@@ -458,6 +458,89 @@ _assert_scan_stopped() {
 }
 
 # ---------------------------------------------------------------------------
+# --now shows a newer list than anything still waiting to be shown
+# ---------------------------------------------------------------------------
+
+# _P10K_READY — rc text: a finished background scan whose result p10k's
+# instant prompt holds back until the second prompt.
+_P10K_READY='
+POWERLEVEL9K_INSTANT_PROMPT=quiet
+_zpun_dispatch
+while [[ -e $(_zpun_state_dir)/scan.$$ || ! -e $(_zpun_pending_path) ]]; do sleep 0.05; done
+'
+
+# _assert_listed_once — one list, from --now, however many prompts followed.
+_assert_listed_once() {
+  [ "$status" -eq 0 ] || return 1
+  [ "$(grep -c 'available' <<< "$output")" -eq 1 ] || return 1
+}
+
+@test "--now answered y: the older background result is not shown afterwards" {
+  run run_plugin_tty "$_STUBS$_P10K_READY" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'P2> ' $'\n' \
+    'P3> '
+  _assert_listed_once
+}
+
+@test "--now answered n: the older background result is not shown afterwards" {
+  run run_plugin_tty "$_STUBS$_P10K_READY" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' n \
+    'P2> ' $'\n' \
+    'P3> '
+  _assert_listed_once
+}
+
+@test "--now: a dead shell's leftover is not shown afterwards" {
+  run run_plugin_tty "$_STUBS
+POWERLEVEL9K_INSTANT_PROMPT=quiet
+mkdir -p \$(_zpun_state_dir)
+integer dead_pid=99000
+while kill -0 \$dead_pid 2>/dev/null; do (( dead_pid++ )); done
+print -r -- \$'brew\told\t1\t2' > \$(_zpun_state_dir)/pending.\$dead_pid
+_zpun_rate_limit_stamp
+_zpun_dispatch" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' n \
+    'P2> ' $'\n' \
+    'P3> '
+  _assert_listed_once
+}
+
+# The result lands while the first command line is being typed.
+@test "--now: a result that landed after the first prompt is not shown afterwards" {
+  run run_plugin_tty "$_STUBS
+functions -c _zpun_collect_outdated _real_collect
+_zpun_collect_outdated() {
+  integer n=0
+  while [[ ! -e \$TMP_DIR/go ]] && (( n++ < 200 )); do sleep 0.05; done
+  _real_collect
+}
+_zpun_dispatch
+_go() { touch \$TMP_DIR/go }
+precmd_functions+=( _go )   # after the plugin's own hook
+_await_result() { while [[ -e \$(_zpun_state_dir)/scan.\$\$ ]]; do sleep 0.05; done }
+zle -N _await_result
+bindkey '^T' _await_result" \
+    'P1> ' $'\024zsh-pkg-update-nag --now\n' \
+    'Update all*›' n \
+    'P2> ' $'\n' \
+    'P3> '
+  _assert_listed_once
+}
+
+@test "Ctrl-C during a --now scan keeps the older background result" {
+  run run_plugin_tty "$_STUBS$_P10K_READY$_SLOW_SCAN" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'SCANNING' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."*"to upgrade"* ]] || return 1
+}
+
+# ---------------------------------------------------------------------------
 # `exec zsh` replaces the shell but keeps its PID and its running scan
 # ---------------------------------------------------------------------------
 

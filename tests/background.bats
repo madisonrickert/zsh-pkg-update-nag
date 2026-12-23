@@ -193,6 +193,58 @@ _WAIT_WORKER='
 }
 
 # ---------------------------------------------------------------------------
+# _zpun_retire_older_results: what a completed --now scan replaces
+# ---------------------------------------------------------------------------
+
+@test "retiring older results clears this shell's state and leaves live shells' files" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    local dir=\$(_zpun_state_dir)
+    POWERLEVEL9K_INSTANT_PROMPT=quiet
+    ${_DEAD_PID}
+    mkdir -p \$dir
+    print -r -- \$'brew\told\t1\t2' > \$dir/pending.\$dead_pid
+    sleep 30 & local live=\$!
+    print -r -- \$'brew\ttheirs\t1\t2' > \$dir/pending.\$live
+    _zpun_main_deferred
+    ${_WAIT_WORKER}
+    _zpun_precmd_nag   # deferred by p10k: registers the preexec hook
+    _zpun_retire_older_results
+    kill \$live
+    print -r -- \"HOOKS:\$precmd_functions:\$preexec_functions:\"
+    print -r -- \"FLAGS:\${(k)parameters[(I)_ZPUN_(LEFTOVER_PENDING|PRECMD_ANNOUNCED|P10K_DEFERRED|AT_STARTUP|SCAN_IN_FLIGHT)]}:\"
+    [[ -e \$dir/pending.\$\$ ]] && echo OWN_KEPT || echo OWN_GONE
+    [[ -e \$dir/pending.\$dead_pid ]] && echo DEAD_KEPT || echo DEAD_GONE
+    [[ -e \$dir/pending.\$live ]] && echo LIVE_KEPT || echo LIVE_GONE
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"HOOKS:::"* ]] || return 1
+  [[ "$output" == *"FLAGS::"* ]] || return 1
+  [[ "$output" == *"OWN_GONE"* ]] || return 1
+  [[ "$output" == *"DEAD_GONE"* ]] || return 1
+  [[ "$output" == *"LIVE_KEPT"* ]] || return 1
+}
+
+# Only possible once the scan has run past the lock's stale limit.
+@test "retiring older results stops this shell's own scan if it is still running" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    _zpun_collect_outdated() {
+      integer n=0
+      while (( n++ < 100 )); do sleep 0.05; done
+      print -r -- \$'brew\told\t1\t2'
+    }
+    _zpun_main_deferred
+    _zpun_retire_older_results
+    ${_WAIT_WORKER}
+    grep -c old \$(_zpun_pending_path)
+    true
+  "
+  [ "$status" -eq 0 ]
+  [ "${lines[${#lines[@]}-1]}" = "0" ]
+}
+
+# ---------------------------------------------------------------------------
 # _zpun_main_deferred: orphaned pending file from a previous shell
 # ---------------------------------------------------------------------------
 
