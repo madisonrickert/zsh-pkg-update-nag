@@ -60,3 +60,14 @@ teardown() { teardown_env ; }
   [ "$status" -eq 0 ]
   [ "$output" = $'0.6.4\t1577000000\tstable' ]
 }
+
+@test "versions cache: past 500 files, the oldest are removed" {
+  local dir="$XDG_STATE_HOME/zsh-pkg-update-nag/version_lists" i
+  mkdir -p "$dir"
+  for i in {1..500}; do : > "$dir/npm__new$i.tsv"; done
+  for i in 1 2 3; do touch -t 202001010000 "$dir/npm__old$i.tsv"; done
+  run run_plugin_zsh "_zpun_min_age_versions_cache_evict"
+  [ "$status" -eq 0 ]
+  [ "$(find "$dir" -name 'npm__old*' | wc -l)" -eq 0 ]
+  [ "$(find "$dir" -name 'npm__new*' | wc -l)" -eq 500 ]
+}

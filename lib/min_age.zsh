@@ -287,7 +287,8 @@ _zpun_min_age_versions_cache_evict() {
   local cap=500
   (( ${#files} > cap )) || return 0
   local f
-  for f in "${files[$((cap+1)),-1]}"; do
+  # (@) keeps the paths separate: a quoted slice joins them into one name.
+  for f in "${(@)files[$((cap+1)),-1]}"; do
     rm -f "$f" 2>/dev/null
   done
 }
