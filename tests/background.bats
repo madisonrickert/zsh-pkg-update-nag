@@ -230,11 +230,14 @@ _WAIT_WORKER='
   run run_plugin_zsh "
     _zpun_should_run() { return 0 }
     _zpun_collect_outdated() {
+      : > '$TMP_DIR/scanning'
       integer n=0
       while (( n++ < 100 )); do sleep 0.05; done
       print -r -- \$'brew\told\t1\t2'
     }
     _zpun_main_deferred
+    integer n=0   # the worker sets its traps before it scans
+    while [[ ! -e '$TMP_DIR/scanning' ]] && (( n++ < 200 )); do sleep 0.05; done
     _zpun_retire_older_results
     ${_WAIT_WORKER}
     grep -c old \$(_zpun_pending_path)
