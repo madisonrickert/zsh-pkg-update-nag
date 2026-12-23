@@ -170,6 +170,28 @@ _WAIT_WORKER='
   [[ "$output" == *"LOCK_HELD"* ]] || return 1
 }
 
+# Without `timeout` installed a scan has no time limit, so it can outlive the
+# 5-minute stale limit and lose its lock to another shell.
+@test "background scan: one that ran past the stale limit leaves the next owner's lock alone" {
+  run run_plugin_zsh "
+    _zpun_should_run() { return 0 }
+    local dir=\$(_zpun_state_dir)
+    _zpun_collect_outdated() {
+      integer n=0
+      while [[ ! -e \$dir/go ]] && (( n++ < 200 )); do sleep 0.05; done
+    }
+    _zpun_main_deferred
+    touch -t 202001010000 \$dir/lock.d
+    ( _zpun_rate_limit_acquire_lock && echo OTHER_GOT )
+    touch \$dir/go
+    ${_WAIT_WORKER}
+    [[ -d \$dir/lock.d ]] && echo LOCK_HELD || echo LOCK_STOLEN
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OTHER_GOT"* ]] || return 1
+  [[ "$output" == *"LOCK_HELD"* ]] || return 1
+}
+
 # ---------------------------------------------------------------------------
 # _zpun_main_deferred: orphaned pending file from a previous shell
 # ---------------------------------------------------------------------------
