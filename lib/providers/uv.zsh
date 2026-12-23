@@ -33,6 +33,25 @@ _zpun_provider_uv() {
   done <<< "$raw" | _zpun_filter_by_allowlist uv
 }
 
+# _zpun_installed_version_uv <name> — print the version installed right now.
+# Returns 1 if the tool isn't in uv's list, 2 if there is no list. Tools are
+# listed as "name v1.2.3", each followed by "- executable" lines.
+_zpun_installed_version_uv() {
+  emulate -L zsh
+  setopt local_options
+
+  local raw line
+  raw=$(uv tool list 2>/dev/null) || return 2
+  [[ -n $raw ]] || return 2
+  for line in ${(f)raw}; do
+    [[ $line == "$1 "?* ]] || continue
+    line=${${line#"$1 "}%% *}
+    print -r -- "${line#v}"
+    return 0
+  done
+  return 1
+}
+
 # _zpun_min_age_lookup_uv <name> <version> — PyPI's JSON API. uv has no flag
 # for this; we hit pypi.org directly.
 _zpun_min_age_lookup_uv() {

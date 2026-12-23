@@ -8,9 +8,9 @@ teardown() { teardown_env ; }
 @test "brew provider emits tsv for outdated formulae and casks" {
   run run_plugin_zsh "_zpun_provider_brew"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"gh	2.60.0	2.62.0"* ]]
-  [[ "$output" == *"fd	10.1.0	10.2.0"* ]]
-  [[ "$output" == *"example-app@latest	0.9.0	0.9.1"* ]]
+  [[ "$output" == *"gh	2.60.0	2.62.0"* ]] || return 1
+  [[ "$output" == *"fd	10.1.0	10.2.0"* ]] || return 1
+  [[ "$output" == *"example-app@latest	0.9.0	0.9.1"* ]] || return 1
 }
 
 @test "brew provider is silent when nothing is outdated" {
@@ -22,15 +22,15 @@ teardown() { teardown_env ; }
 @test "npm provider tolerates exit 1 when any outdated" {
   run run_plugin_zsh "_zpun_provider_npm"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"pnpm	9.0.0	9.5.1"* ]]
-  [[ "$output" == *"typescript	5.4.0	5.5.0"* ]]
+  [[ "$output" == *"pnpm	9.0.0	9.5.1"* ]] || return 1
+  [[ "$output" == *"typescript	5.4.0	5.5.0"* ]] || return 1
 }
 
 @test "pnpm provider parses --format json output" {
   run run_plugin_zsh "_zpun_provider_pnpm"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"rollup	4.30.0	4.31.0"* ]]
-  [[ "$output" == *"vite	5.0.0	5.1.0"* ]]
+  [[ "$output" == *"rollup	4.30.0	4.31.0"* ]] || return 1
+  [[ "$output" == *"vite	5.0.0	5.1.0"* ]] || return 1
 }
 
 @test "pnpm provider is silent when nothing is outdated" {
@@ -134,23 +134,23 @@ teardown() { teardown_env ; }
 @test "uv provider parses 'latest: vX' lines" {
   run run_plugin_zsh "_zpun_provider_uv"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ruff	0.6.0	0.6.4"* ]]
+  [[ "$output" == *"ruff	0.6.0	0.6.4"* ]] || return 1
 }
 
 @test "gem provider parses 'pkg (current < latest)' lines" {
   run run_plugin_zsh "zsh_pkg_update_nag_gem=all; _zpun_provider_gem"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"rails	7.1.0	7.2.0"* ]]
-  [[ "$output" == *"rspec	3.12.0	3.13.0"* ]]
+  [[ "$output" == *"rails	7.1.0	7.2.0"* ]] || return 1
+  [[ "$output" == *"rspec	3.12.0	3.13.0"* ]] || return 1
 }
 
 @test "cargo provider emits tsv for rows tagged 'Yes'" {
   run run_plugin_zsh "_zpun_provider_cargo"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ripgrep	13.0.0	14.1.0"* ]]
-  [[ "$output" == *"cargo-edit	0.12.0	0.13.0"* ]]
+  [[ "$output" == *"ripgrep	13.0.0	14.1.0"* ]] || return 1
+  [[ "$output" == *"cargo-edit	0.12.0	0.13.0"* ]] || return 1
   # Up-to-date rows ("No") must be filtered out.
-  [[ "$output" != *"cargo-update	"* ]]
+  [[ "$output" != *"cargo-update	"* ]] || return 1
 }
 
 @test "cargo provider is silent when every row is 'No'" {
@@ -187,7 +187,7 @@ teardown() { teardown_env ; }
   # fixture only suppresses rows when --cooldown is on the command line).
   run run_plugin_zsh "_zpun_provider_cargo"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ripgrep	13.0.0	14.1.0"* ]]
+  [[ "$output" == *"ripgrep	13.0.0	14.1.0"* ]] || return 1
 }
 
 @test "cargo provider skips --cooldown on legacy cargo-update lacking the flag" {
@@ -196,8 +196,8 @@ teardown() { teardown_env ; }
   # min_age is set. We log the degradation but don't block the scan.
   ZPUN_FIXTURE_CARGO=old run run_plugin_zsh "zsh_pkg_update_nag_min_age_cargo=7; _zpun_provider_cargo"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ripgrep	13.0.0	14.1.0"* ]]
-  [[ "$output" == *"cargo-edit	0.12.0	0.13.0"* ]]
+  [[ "$output" == *"ripgrep	13.0.0	14.1.0"* ]] || return 1
+  [[ "$output" == *"cargo-edit	0.12.0	0.13.0"* ]] || return 1
 }
 
 @test "cargo provider skips silently when another cargo holds the package-cache lock" {
@@ -232,32 +232,32 @@ teardown() { teardown_env ; }
 @test "allowlist filters brew results" {
   run run_plugin_zsh "zsh_pkg_update_nag_brew=(gh); _zpun_config_load; _zpun_provider_brew"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"gh	"* ]]
-  [[ "$output" != *"fd	"* ]]
+  [[ "$output" == *"gh	"* ]] || return 1
+  [[ "$output" != *"fd	"* ]] || return 1
 }
 
 @test "manager set to off is skipped" {
   run run_plugin_zsh "zsh_pkg_update_nag_brew=off; _zpun_manager_enabled brew && echo ENABLED || echo DISABLED"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"DISABLED"* ]]
+  [[ "$output" == *"DISABLED"* ]] || return 1
 }
 
 @test "npm versions hook classifies stable/prerelease and excludes unpublished" {
   run run_plugin_zsh "_zpun_min_age_versions_npm typescript"
   [ "$status" -eq 0 ]
   # stable release
-  [[ "$output" == *$'5.4.5\t'*$'\tstable'* ]]
+  [[ "$output" == *$'5.4.5\t'*$'\tstable'* ]] || return 1
   # prerelease (semver -)
-  [[ "$output" == *$'5.5.0-rc.1\t'*$'\tprerelease'* ]]
+  [[ "$output" == *$'5.5.0-rc.1\t'*$'\tprerelease'* ]] || return 1
   # `npm view --json` returns `.versions` as a plain array with no per-version
   # deprecation, so a normal version is classified stable. (Deprecation is a
   # registry-document signal, exercised by the pnpm hook below.)
-  [[ "$output" == *$'5.4.0\t'*$'\tstable'* ]]
+  [[ "$output" == *$'5.4.0\t'*$'\tstable'* ]] || return 1
   # header keys must not leak as versions
-  [[ "$output" != *"created"* ]]
-  [[ "$output" != *"modified"* ]]
+  [[ "$output" != *"created"* ]] || return 1
+  [[ "$output" != *"modified"* ]] || return 1
   # unpublished version (in .time but absent from the .versions array) excluded
-  [[ "$output" != *$'5.4.6\t'* ]]
+  [[ "$output" != *$'5.4.6\t'* ]] || return 1
 }
 
 @test "npm versions hook returns non-zero on fetch failure" {
@@ -269,9 +269,9 @@ teardown() { teardown_env ; }
 @test "pnpm versions hook classifies stable/prerelease/yanked from registry" {
   run run_plugin_zsh "_zpun_min_age_versions_pnpm rollup"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'5.1.0\t'*$'\tstable'* ]]
-  [[ "$output" == *$'5.2.0-rc.1\t'*$'\tprerelease'* ]]
-  [[ "$output" == *$'4.0.0\t'*$'\tyanked'* ]]
+  [[ "$output" == *$'5.1.0\t'*$'\tstable'* ]] || return 1
+  [[ "$output" == *$'5.2.0-rc.1\t'*$'\tprerelease'* ]] || return 1
+  [[ "$output" == *$'4.0.0\t'*$'\tyanked'* ]] || return 1
 }
 
 @test "pnpm versions hook returns non-zero on curl failure" {
@@ -283,9 +283,9 @@ teardown() { teardown_env ; }
 @test "uv versions hook classifies stable/prerelease/yanked from pypi" {
   run run_plugin_zsh "_zpun_min_age_versions_uv ruff"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'0.6.4\t'*$'\tstable'* ]]
-  [[ "$output" == *$'0.7.0a1\t'*$'\tprerelease'* ]]
-  [[ "$output" == *$'0.5.0\t'*$'\tyanked'* ]]
+  [[ "$output" == *$'0.6.4\t'*$'\tstable'* ]] || return 1
+  [[ "$output" == *$'0.7.0a1\t'*$'\tprerelease'* ]] || return 1
+  [[ "$output" == *$'0.5.0\t'*$'\tyanked'* ]] || return 1
 }
 
 @test "uv versions hook returns non-zero on curl failure" {
@@ -297,12 +297,102 @@ teardown() { teardown_env ; }
 @test "gem versions hook classifies stable/prerelease from rubygems" {
   run run_plugin_zsh "_zpun_min_age_versions_gem rails"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'7.2.0\t'*$'\tstable'* ]]
-  [[ "$output" == *$'7.3.0.beta1\t'*$'\tprerelease'* ]]
+  [[ "$output" == *$'7.2.0\t'*$'\tstable'* ]] || return 1
+  [[ "$output" == *$'7.3.0.beta1\t'*$'\tprerelease'* ]] || return 1
 }
 
 @test "gem versions hook returns non-zero on curl failure" {
   ZPUN_FIXTURE_CURL=fail run run_plugin_zsh "_zpun_min_age_versions_gem rails"
   [ "$status" -ne 0 ]
   [ -z "$output" ]
+}
+
+# ---------------------------------------------------------------------------
+# _zpun_installed_version_<m>: what is installed right now, from the manager's
+# own local listing. 1 = not in the list, 2 = no usable list.
+# ---------------------------------------------------------------------------
+
+# _installed <manager> <package>… — print "<version>|<status>" for each.
+_installed() {
+  local m=$1; shift
+  PATH="$TMP_DIR/bin:$PATH" run_plugin_zsh "
+    local v p
+    for p in $*; do v=\$(_zpun_installed_version_$m \$p); print -r -- \"\$v|\$?\"; done
+  "
+}
+
+@test "installed version, npm: exact names, scopes, links, and a non-zero exit" {
+  _stub npm <<'EOF'
+#!/bin/bash
+[ "$*" = "ls -g --depth=0 --parseable --long" ] || exit 9
+cat <<'OUT'
+/p/lib:lib@
+/p/lib/node_modules/@types/node:@types/node@20.0.0
+/p/lib/node_modules/foo-bar:foo-bar@3.0.0
+/p/lib/node_modules/foo:foo@1.0.0-rc.1
+/p/lib/node_modules/linked:linked@4.0.0:/src/linked
+OUT
+exit 1
+EOF
+  run _installed npm foo foo-bar @types/node node linked lib
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1.0.0-rc.1|0\n3.0.0|0\n20.0.0|0\n|1\n4.0.0|0\n|1' ]
+}
+
+@test "installed version, pnpm: every project in the list counts" {
+  _stub pnpm <<'EOF'
+#!/bin/bash
+[ "$*" = "ls -g --depth=0 --json" ] || exit 9
+cat <<'OUT'
+[{"path":"/a","dependencies":{"foo-bar":{"version":"3.0.0"}}},
+ {"path":"/b"},
+ {"path":"/c","dependencies":{"@types/node":{"version":"20.0.0"},"foo":{"version":"1.0.0"}}}]
+OUT
+EOF
+  run _installed pnpm foo @types/node node
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1.0.0|0\n20.0.0|0\n|1' ]
+}
+
+@test "installed version, bun: reads the tree, in color or not" {
+  _stub bun <<'EOF'
+#!/bin/bash
+[ "$*" = "pm ls -g" ] && [ -z "$FORCE_COLOR" ] && [ "$NO_COLOR" = 1 ] || exit 9
+cat <<'OUT'
+/home/me/.bun/install/global node_modules (3)
+├── @types/node@20.0.0
+├── foo-bar@3.0.0
+└── foo@1.0.0
+OUT
+EOF
+  run _installed bun foo @types/node node
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1.0.0|0\n20.0.0|0\n|1' ]
+}
+
+@test "installed version, uv: skips the executables under each tool" {
+  _stub uv <<'EOF'
+#!/bin/bash
+[ "$*" = "tool list" ] || exit 9
+cat <<'OUT'
+foo-bar v3.0.0
+- foo
+- foo-bar
+ruff v0.6.0
+- ruff
+OUT
+EOF
+  run _installed uv ruff foo-bar foo
+  [ "$status" -eq 0 ]
+  [ "$output" = $'0.6.0|0\n3.0.0|0\n|1' ]
+}
+
+@test "installed version: a listing that fails is not the same as not installed" {
+  local m
+  for m in npm pnpm bun uv; do
+    printf '#!/bin/bash\necho broken >&2\nexit 1\n' | _stub "$m"
+    run _installed "$m" foo
+    [ "$status" -eq 0 ] || return 1
+    [ "${lines[${#lines[@]}-1]}" = "|2" ] || return 1
+  done
 }

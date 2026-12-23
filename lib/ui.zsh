@@ -579,14 +579,18 @@ _zpun_ui_upgrade_all() {
   emulate -L zsh
   setopt local_options
 
-  local line manager pkg ver
+  local line manager pkg cur ver
   for line in "$@"; do
     manager=${${(s:	:)line}[1]}
     pkg=${${(s:	:)line}[2]}
+    cur=${${(s:	:)line}[3]}
     ver=${${(s:	:)line}[4]}
     (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
-    _zpun_run_upgrade "$manager" "$pkg" "$ver" || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
+    _zpun_run_upgrade "$manager" "$pkg" "$ver" "$cur" \
+      || (( ${_ZPUN_INTERRUPTED:-0} )) \
+      || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
   done
+  (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
   _zpun_ui_ok "Done."
 }
 
@@ -606,9 +610,12 @@ _zpun_ui_upgrade_individually() {
     choice=$REPLY
     (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
     if [[ $choice == y ]]; then
-      _zpun_run_upgrade "$manager" "$pkg" "$lat" || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
+      _zpun_run_upgrade "$manager" "$pkg" "$lat" "$cur" \
+        || (( ${_ZPUN_INTERRUPTED:-0} )) \
+        || _zpun_ui_error "  upgrade failed for ${manager} ${pkg}"
     fi
   done
+  (( ${_ZPUN_INTERRUPTED:-0} )) && { _zpun_ui_info "Stopped (Ctrl-C)."; return; }
   _zpun_ui_ok "Done."
 }
 

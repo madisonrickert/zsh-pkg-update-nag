@@ -40,7 +40,12 @@ _zpun_rate_limit_stamp() {
   : > "$stamp" 2>/dev/null
 }
 
-# Atomic lock using mkdir (portable, unlike flock(1) on macOS).
+# Atomic lock using mkdir (portable, unlike flock(1) on macOS). An empty file
+# inside, owner.<token>, says whose it is: a scan can outlive the 5-minute
+# stale limit, and must not then release the lock of whoever took over. The
+# token is more than a PID because a background scan is a fork that releases
+# the lock its parent took, and `$$` is the same in both; the fork inherits
+# _ZPUN_LOCK_TOKEN instead. (Not $RANDOM: forks repeat its sequence.)
 _zpun_rate_limit_acquire_lock() {
   emulate -L zsh
   setopt local_options
@@ -49,22 +54,43 @@ _zpun_rate_limit_acquire_lock() {
   local dir=${lock:h}
   [[ -d $dir ]] || mkdir -p "$dir" 2>/dev/null
 
-  # If a stale lock exists (older than 5 minutes), clean it up.
+  # If a stale lock exists (older than 5 minutes), clean it up. Owners are
+  # listed before the age check and only those are removed, so a lock another
+  # shell takes in the meantime keeps its owner file and the rmdir fails.
   if [[ -d $lock ]]; then
+    local -a owners
+    owners=( $lock/owner.*(N) )
     local lock_mtime=$(_zpun_mtime "$lock")
     local now=$(date +%s)
     if (( now - lock_mtime > 300 )); then
+      (( ${#owners} )) && rm -f "${owners[@]}" 2>/dev/null
       rmdir "$lock" 2>/dev/null
     fi
   fi
 
-  mkdir "$lock" 2>/dev/null
+  mkdir "$lock" 2>/dev/null || return 1
+  zmodload zsh/datetime 2>/dev/null
+  local token="$$.${EPOCHREALTIME:-$RANDOM}"
+  if ! { : > "$lock/owner.$token" } 2>/dev/null; then
+    rmdir "$lock" 2>/dev/null
+    return 1
+  fi
+  typeset -g _ZPUN_LOCK_TOKEN=$token
 }
 
+# Release the lock if it is still ours. Does nothing the second time, or once
+# another scan has taken the lock over.
 _zpun_rate_limit_release_lock() {
   emulate -L zsh
   setopt local_options
-  rmdir "$(_zpun_rate_limit_lock_path)" 2>/dev/null
+
+  (( ${+_ZPUN_LOCK_TOKEN} )) || return 0
+  local lock=$(_zpun_rate_limit_lock_path)
+  local owner="$lock/owner.$_ZPUN_LOCK_TOKEN"
+  unset _ZPUN_LOCK_TOKEN
+  [[ -e $owner ]] || return 0
+  rm -f "$owner" 2>/dev/null
+  rmdir "$lock" 2>/dev/null
 }
 
 # _zpun_mtime <path> — portable mtime-in-seconds lookup. BSD stat (macOS) uses

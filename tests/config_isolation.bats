@@ -22,10 +22,10 @@ teardown() { teardown_env ; }
   run run_plugin_zsh "_zpun_collect_outdated"
   [ "$status" -eq 0 ]
   # Only brew/gh should pass the allowlist; fd and the cask are filtered out.
-  [[ "$output" == *$'brew\tgh\t2.60.0\t2.62.0'* ]]
-  [[ "$output" != *"fd"* ]]
-  [[ "$output" != *"example-app@latest"* ]]
-  [[ "$output" != *"pnpm"* ]]
-  [[ "$output" != *"rollup"* ]]
-  [[ "$output" != *"ruff"* ]]
+  [[ "$output" == *$'brew\tgh\t2.60.0\t2.62.0'* ]] || return 1
+  [[ "$output" != *"fd"* ]] || return 1
+  [[ "$output" != *"example-app@latest"* ]] || return 1
+  [[ "$output" != *"pnpm"* ]] || return 1
+  [[ "$output" != *"rollup"* ]] || return 1
+  [[ "$output" != *"ruff"* ]] || return 1
 }

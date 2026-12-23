@@ -8,25 +8,25 @@ teardown() { teardown_env ; }
 @test "summary renders all groups" {
   run run_plugin_zsh "NO_COLOR=1 _zpun_ui_render_summary $'brew\tgh\t2.60.0\t2.62.0' $'brew\tfd\t10.1.0\t10.2.0' $'npm\tpnpm\t9.0.0\t9.5.1'"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"3 updates available"* ]]
-  [[ "$output" == *"Homebrew"* ]]
-  [[ "$output" == *"npm (global)"* ]]
-  [[ "$output" == *"gh"* ]]
-  [[ "$output" == *"pnpm"* ]]
+  [[ "$output" == *"3 updates available"* ]] || return 1
+  [[ "$output" == *"Homebrew"* ]] || return 1
+  [[ "$output" == *"npm (global)"* ]] || return 1
+  [[ "$output" == *"gh"* ]] || return 1
+  [[ "$output" == *"pnpm"* ]] || return 1
 }
 
 @test "summary pluralizes correctly for single update" {
   run run_plugin_zsh "NO_COLOR=1 _zpun_ui_render_summary $'brew\tgh\t2.60.0\t2.62.0'"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"1 update available"* ]]
-  [[ "$output" != *"1 updates"* ]]
+  [[ "$output" == *"1 update available"* ]] || return 1
+  [[ "$output" != *"1 updates"* ]] || return 1
 }
 
 @test "NO_COLOR disables escape sequences" {
   NO_COLOR=1 run run_plugin_zsh "_zpun_ui_render_summary $'brew\tgh\t2.60.0\t2.62.0'"
   [ "$status" -eq 0 ]
   # No ANSI CSI anywhere.
-  [[ "$output" != *$'\x1b['* ]]
+  [[ "$output" != *$'\x1b['* ]] || return 1
 }
 
 @test "summary preserves literal % in pkg/version under print -P" {
@@ -37,9 +37,9 @@ teardown() { teardown_env ; }
     _zpun_ui_render_summary $'brew\t100%cool\t1.0%a\t2.0%b'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"100%cool"* ]]
-  [[ "$output" == *"1.0%a"* ]]
-  [[ "$output" == *"2.0%b"* ]]
+  [[ "$output" == *"100%cool"* ]] || return 1
+  [[ "$output" == *"1.0%a"* ]] || return 1
+  [[ "$output" == *"2.0%b"* ]] || return 1
 }
 
 @test "_zpun_ui_say preserves literal % in caller-supplied text" {
@@ -48,7 +48,7 @@ teardown() { teardown_env ; }
     _zpun_ui_say err "upgrade failed for npm 100%-pkg"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"100%-pkg"* ]]
+  [[ "$output" == *"100%-pkg"* ]] || return 1
 }
 
 @test "progress dispatcher fans out to every registered hook" {
@@ -62,10 +62,10 @@ teardown() { teardown_env ; }
     print -l -- "${seen[@]}"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"a:checking foo"* ]]
-  [[ "$output" == *"b:checking foo"* ]]
-  [[ "$output" == *"a:querying bar"* ]]
-  [[ "$output" == *"b:querying bar"* ]]
+  [[ "$output" == *"a:checking foo"* ]] || return 1
+  [[ "$output" == *"b:checking foo"* ]] || return 1
+  [[ "$output" == *"a:querying bar"* ]] || return 1
+  [[ "$output" == *"b:querying bar"* ]] || return 1
 }
 
 @test "progress hooks default to forwarding to the spinner status" {
@@ -73,7 +73,7 @@ teardown() { teardown_env ; }
     print -r -- "${_zpun_progress_hooks[@]}"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"_zpun_progress_to_status"* ]]
+  [[ "$output" == *"_zpun_progress_to_status"* ]] || return 1
 }
 
 @test "progress emit is a no-op when no hooks are registered" {
@@ -82,7 +82,7 @@ teardown() { teardown_env ; }
     _zpun_progress_emit "should reach nobody" && echo OK
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"OK"* ]]
+  [[ "$output" == *"OK"* ]] || return 1
 }
 
 @test "read_choice: valid keypress passes through unchanged" {
@@ -91,7 +91,7 @@ teardown() { teardown_env ; }
     print -r -- "[$REPLY]"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[s]"* ]]
+  [[ "$output" == *"[s]"* ]] || return 1
 }
 
 @test "read_choice: ESC maps to 'n' when n is in the valid set" {
@@ -100,7 +100,7 @@ teardown() { teardown_env ; }
     print -r -- "[$REPLY]"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[n]"* ]]
+  [[ "$output" == *"[n]"* ]] || return 1
 }
 
 @test "read_choice: ESC falls back to default when n is not valid" {
@@ -109,7 +109,7 @@ teardown() { teardown_env ; }
     print -r -- "[$REPLY]"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[y]"* ]]
+  [[ "$output" == *"[y]"* ]] || return 1
 }
 
 @test "read_choice: unrecognised key declines when n is in the valid set" {
@@ -118,7 +118,7 @@ teardown() { teardown_env ; }
     print -r -- "[$REPLY]"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[n]"* ]]
+  [[ "$output" == *"[n]"* ]] || return 1
 }
 
 @test "read_choice: unrecognised key falls back to default when n is not valid" {
@@ -127,7 +127,7 @@ teardown() { teardown_env ; }
     print -r -- "[$REPLY]"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[y]"* ]]
+  [[ "$output" == *"[y]"* ]] || return 1
 }
 
 @test "input_capture is a no-op when stdin isn't a TTY" {
@@ -139,9 +139,9 @@ teardown() { teardown_env ; }
     print -r -- "OK"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"saved=unset"* ]]
-  [[ "$output" == *"buffer=unset"* ]]
-  [[ "$output" == *"OK"* ]]
+  [[ "$output" == *"saved=unset"* ]] || return 1
+  [[ "$output" == *"buffer=unset"* ]] || return 1
+  [[ "$output" == *"OK"* ]] || return 1
 }
 
 @test "input_capture_end is idempotent" {
@@ -155,20 +155,20 @@ teardown() { teardown_env ; }
     print -r -- "OK"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"saved=unset"* ]]
-  [[ "$output" == *"buffer=unset"* ]]
-  [[ "$output" == *"OK"* ]]
+  [[ "$output" == *"saved=unset"* ]] || return 1
+  [[ "$output" == *"buffer=unset"* ]] || return 1
+  [[ "$output" == *"OK"* ]] || return 1
 }
 
 @test "check-env reports manager status" {
   run run_plugin_zsh "_zpun_ui_print_env"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"zsh-pkg-update-nag"* ]]
-  [[ "$output" == *"managers:"* ]]
-  [[ "$output" == *"brew:"* ]]
-  [[ "$output" == *"npm:"* ]]
-  [[ "$output" == *"uv:"* ]]
-  [[ "$output" == *"gem:"* ]]
+  [[ "$output" == *"zsh-pkg-update-nag"* ]] || return 1
+  [[ "$output" == *"managers:"* ]] || return 1
+  [[ "$output" == *"brew:"* ]] || return 1
+  [[ "$output" == *"npm:"* ]] || return 1
+  [[ "$output" == *"uv:"* ]] || return 1
+  [[ "$output" == *"gem:"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -187,7 +187,7 @@ teardown() { teardown_env ; }
   '
   [ "$status" -eq 0 ]
   # echo was already on: unchanged, so it is not in the undo list.
-  [[ "$output" == *"undo=[icanon]"* ]]
+  [[ "$output" == *"undo=[icanon]"* ]] || return 1
 }
 
 @test "input_capture: a non-interactive run gets its tty back" {
@@ -224,7 +224,7 @@ teardown() { teardown_env ; }
     print -r -- "ended: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ended: echo=off icanon=on"* ]]
+  [[ "$output" == *"ended: echo=off icanon=on"* ]] || return 1
 }
 
 @test "input_capture: a concurrent tty change survives; only our flags flip back" {
@@ -236,7 +236,7 @@ teardown() { teardown_env ; }
     print -r -- "ended: echo=$(tty_flag echo) icanon=$(tty_flag icanon) ixon=$(tty_flag ixon)"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ended: echo=on icanon=on ixon=off"* ]]
+  [[ "$output" == *"ended: echo=on icanon=on ixon=off"* ]] || return 1
 }
 
 @test "has_typed_input: leaves the tty exactly as it found it" {
@@ -246,7 +246,7 @@ teardown() { teardown_env ; }
     print -r -- "after: echo=$(tty_flag echo) icanon=$(tty_flag icanon)"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"after: echo=on icanon=on"* ]]
+  [[ "$output" == *"after: echo=on icanon=on"* ]] || return 1
 }
 
 # read_choice runs in the calling shell (REPLY, not $(...)): type-ahead it
@@ -266,5 +266,5 @@ teardown() { teardown_env ; }
     print -r -- "choice=[$REPLY] buffer=[$_ZPUN_INPUT_BUFFER]"
   ' abc y
   [ "$status" -eq 0 ]
-  [[ "$output" == *"choice=[y] buffer=[abc]"* ]]
+  [[ "$output" == *"choice=[y] buffer=[abc]"* ]] || return 1
 }

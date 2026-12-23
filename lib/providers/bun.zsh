@@ -73,6 +73,25 @@ _zpun_provider_bun() {
   done <<< "$raw" | _zpun_filter_by_allowlist bun
 }
 
+# _zpun_installed_version_bun <name> — print the version installed right now,
+# from bun's tree listing ("├── name@version"). Returns 1 if the package isn't
+# in it, 2 if there is no list. FORCE_COLOR and $HOME: see the notes above.
+_zpun_installed_version_bun() {
+  emulate -L zsh
+  setopt local_options
+
+  local raw line
+  raw=$(unset FORCE_COLOR; cd ~ && NO_COLOR=1 bun pm ls -g 2>/dev/null) || return 2
+  [[ -n $raw ]] || return 2
+  for line in ${(f)raw}; do
+    line=${line##* }
+    [[ $line == "$1"@?* ]] || continue
+    print -r -- "${line#"$1"@}"
+    return 0
+  done
+  return 1
+}
+
 # Min-age hooks: bun resolves from the npm registry, so the answers are
 # identical to pnpm's registry lookups. Delegate rather than duplicate; the
 # pnpm provider file is sourced on first use (these run in the parent shell,

@@ -162,6 +162,201 @@ _zpun_run_upgrade() { print -r -- "UPGRADING:$2"; sleep 3 }
   [[ "$output" != *"update npm"* ]] || return 1
 }
 
+# ---------------------------------------------------------------------------
+# The same with the plugin's real upgrade code and stub upgraders on PATH. In
+# an interactive shell the terminal sends Ctrl-C to the upgrader's process
+# group only, so how the upgrader exits is all the shell itself gets to see.
+# ---------------------------------------------------------------------------
+
+# _REAL — rc text: a scan that finds two brew updates; stubs come first.
+_REAL='
+path=( $TMP_DIR/bin $path )
+_zpun_collect_outdated() {
+  print -r -- $'\''brew\tgh\t1\t2'\''
+  print -r -- $'\''brew\tfoo\t1\t2'\''
+}
+'
+
+# _brew_on_int <trap action> — a stub brew that runs <trap action> on Ctrl-C.
+# An empty action leaves Ctrl-C to kill it.
+_brew_on_int() {
+  _stub brew <<EOF_BREW
+#!/bin/bash
+[ -z '$1' ] || trap '$1' INT
+echo "START:\$2"
+n=0; while [ \$n -lt 30 ]; do sleep 0.1; n=\$((n+1)); done
+echo "END:\$2"
+EOF_BREW
+}
+
+# _assert_stopped — the run ended at the first package, and says only that.
+_assert_stopped() {
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"START:foo"* ]] || return 1
+  [[ "$output" != *"upgrade failed"* ]] || return 1
+  [[ "$output" != *"Done."* ]] || return 1
+}
+
+@test "Ctrl-C, upgrader catches it and exits 0: the run stops" {
+  _brew_on_int 'exit 0'
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "Ctrl-C, upgrader catches it and exits 130: the run stops" {
+  _brew_on_int 'exit 130'
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "Ctrl-C kills the upgrader: the run stops" {
+  _brew_on_int ''
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "Ctrl-C twice, upgrader cleans up after the first: the run stops" {
+  _brew_on_int 'echo CLEANING; trap "exit 0" INT'
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'CLEANING' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "Ctrl-C after s, upgrader exits 0: the next one is not offered" {
+  _brew_on_int 'exit 0'
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update brew gh*\]' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+  [[ "$output" != *"update brew foo"* ]] || return 1
+}
+
+@test "Ctrl-C during the last upgrade, upgrader exits 0: stopped, not done" {
+  _brew_on_int 'exit 0'
+  run run_plugin_tty "$_REAL
+_zpun_collect_outdated() { print -r -- \$'brew\tgh\t1\t2' }" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "session start, Ctrl-C, upgrader exits 0: the run stops" {
+  _brew_on_int 'exit 0'
+  run run_plugin_tty "$_REAL
+_zpun_dispatch
+while [[ ! -e \$(_zpun_pending_path) ]]; do sleep 0.05; done" \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P1> '
+  _assert_stopped
+}
+
+@test "run from a script, Ctrl-C, upgrader exits 0: the run stops" {
+  _brew_on_int 'exit 0'
+  cat > "$TMP_DIR/script.zsh" <<EOF_SCRIPT
+source '$ZPUN_PLUGIN_ROOT/zsh-pkg-update-nag.plugin.zsh'
+TMP_DIR='$TMP_DIR'
+$_REAL
+zsh-pkg-update-nag --now
+EOF_SCRIPT
+  run run_plugin_tty "" \
+    'P1> ' $'zsh -f $TMP_DIR/script.zsh\n' \
+    'Update all*›' y \
+    'START:gh' $'\003' \
+    'P2> '
+  _assert_stopped
+}
+
+@test "an upgrader's own question is answered from the terminal" {
+  _stub brew <<'EOF_BREW'
+#!/bin/bash
+printf 'ASK:%s ' "$2"
+read -r answer
+echo "GOT:$2=$answer"
+EOF_BREW
+  run run_plugin_tty "$_REAL" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'ASK:gh' $'yes\n' \
+    'ASK:foo' $'no\n' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GOT:gh=yes"* ]] || return 1
+  [[ "$output" == *"GOT:foo=no"* ]] || return 1
+  [[ "$output" == *"Done."* ]] || return 1
+}
+
+# A bun prerelease takes two commands: the exact version, then its range.
+_BUN_PRERELEASE='
+path=( $TMP_DIR/bin $path )
+_zpun_collect_outdated() { print -r -- $'\''bun\tbaz\t2.0.0-beta.1\t2.0.0-beta.2'\'' }
+'
+
+@test "Ctrl-C during bun's first command: the second does not run" {
+  _stub bun <<'EOF_BUN'
+#!/bin/bash
+[ "$1" = pm ] && echo '└── baz@2.0.0-beta.1'
+[ "$1" = add ] || exit 0
+trap 'exit 0' INT
+echo "START:$3"
+n=0; while [ $n -lt 30 ]; do sleep 0.1; n=$((n+1)); done
+EOF_BUN
+  run run_plugin_tty "$_BUN_PRERELEASE" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:baz@2.0.0-beta.2' $'\003' \
+    'P2> '
+  _assert_stopped
+  [[ "$output" != *"baz@^2.0.0-beta.2"* ]] || return 1
+}
+
+# The signal is sent as the first command returns, before the second starts.
+@test "Ctrl-C between bun's two commands: the second does not run" {
+  _stub bun <<'EOF_BUN'
+#!/bin/bash
+[ "$1" = pm ] && echo '└── baz@2.0.0-beta.1'
+[ "$1" = add ] && echo "START:$3"
+exit 0
+EOF_BUN
+  run run_plugin_tty "$_BUN_PRERELEASE
+functions -c _zpun_run_cmd _real_run_cmd 2>/dev/null
+_zpun_run_cmd() {
+  _real_run_cmd \"\$@\"
+  local rc=\$?
+  [[ \"\$*\" == *baz@2.0.0-beta.2 ]] && kill -INT \$\$
+  return \$rc
+}" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'START:baz@2.0.0-beta.2' '' \
+    'P2> '
+  _assert_stopped
+  [[ "$output" != *"baz@^2.0.0-beta.2"* ]] || return 1
+  [[ "$output" == *"bun could not save its version range"* ]] || return 1
+}
+
 # A TRAPINT of the user's own that returns 0 tells zsh the signal was handled,
 # so an interrupted `read` would carry on and take the next key as the answer.
 # At session start no _zpun_main is around the prompt to set its own trap.
@@ -223,6 +418,121 @@ t() {
     'ECHO_(ON|OFF)'
   [ "$status" -eq 0 ]
   [[ "$output" == *"ECHO_OFF"* ]] || return 1
+}
+
+# ---------------------------------------------------------------------------
+# Ctrl-C while --now is still scanning
+# ---------------------------------------------------------------------------
+
+_assert_scan_stopped() {
+  [ "$status" -eq 0 ] || return 1
+  [ "$(grep -c 'Stopped (Ctrl-C)\.' <<< "$output")" -eq 1 ] || return 1
+  [[ "$output" != *"available"* ]] || return 1
+  [[ "$output" != *"Update all"* ]] || return 1
+}
+
+@test "Ctrl-C during a --now scan that has found updates: no list, no prompt" {
+  run run_plugin_tty "_zpun_collect_outdated() {
+  print -r -- \$'brew\tgh\t1\t2'
+  print -u2 -r -- SCAN\"\"NING
+  sleep 2
+  print -r -- \$'npm\tfoo\t1\t2'
+}" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'SCANNING' $'\003' \
+    'P2> '
+  _assert_scan_stopped
+}
+
+@test "Ctrl-C during a --now scan that has found nothing yet says stopped" {
+  run run_plugin_tty "$_SLOW_SCAN" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'SCANNING' $'\003' \
+    'P2> '
+  _assert_scan_stopped
+}
+
+# ---------------------------------------------------------------------------
+# --now shows a newer list than anything still waiting to be shown
+# ---------------------------------------------------------------------------
+
+# _P10K_READY — rc text: a finished background scan whose result p10k's
+# instant prompt holds back until the second prompt.
+_P10K_READY='
+POWERLEVEL9K_INSTANT_PROMPT=quiet
+_zpun_dispatch
+while [[ -e $(_zpun_state_dir)/scan.$$ || ! -e $(_zpun_pending_path) ]]; do sleep 0.05; done
+'
+
+# _assert_listed_once — one list, from --now, however many prompts followed.
+_assert_listed_once() {
+  [ "$status" -eq 0 ] || return 1
+  [ "$(grep -c 'available' <<< "$output")" -eq 1 ] || return 1
+}
+
+@test "--now answered y: the older background result is not shown afterwards" {
+  run run_plugin_tty "$_STUBS$_P10K_READY" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'P2> ' $'\n' \
+    'P3> '
+  _assert_listed_once
+}
+
+@test "--now answered n: the older background result is not shown afterwards" {
+  run run_plugin_tty "$_STUBS$_P10K_READY" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' n \
+    'P2> ' $'\n' \
+    'P3> '
+  _assert_listed_once
+}
+
+@test "--now: a dead shell's leftover is not shown afterwards" {
+  run run_plugin_tty "$_STUBS
+POWERLEVEL9K_INSTANT_PROMPT=quiet
+mkdir -p \$(_zpun_state_dir)
+integer dead_pid=99000
+while kill -0 \$dead_pid 2>/dev/null; do (( dead_pid++ )); done
+print -r -- \$'brew\told\t1\t2' > \$(_zpun_state_dir)/pending.\$dead_pid
+_zpun_rate_limit_stamp
+_zpun_dispatch" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' n \
+    'P2> ' $'\n' \
+    'P3> '
+  _assert_listed_once
+}
+
+# The result lands while the first command line is being typed.
+@test "--now: a result that landed after the first prompt is not shown afterwards" {
+  run run_plugin_tty "$_STUBS
+functions -c _zpun_collect_outdated _real_collect
+_zpun_collect_outdated() {
+  integer n=0
+  while [[ ! -e \$TMP_DIR/go ]] && (( n++ < 200 )); do sleep 0.05; done
+  _real_collect
+}
+_zpun_dispatch
+_go() { touch \$TMP_DIR/go }
+precmd_functions+=( _go )   # after the plugin's own hook
+_await_result() { while [[ -e \$(_zpun_state_dir)/scan.\$\$ ]]; do sleep 0.05; done }
+zle -N _await_result
+bindkey '^T' _await_result" \
+    'P1> ' $'\024zsh-pkg-update-nag --now\n' \
+    'Update all*›' n \
+    'P2> ' $'\n' \
+    'P3> '
+  _assert_listed_once
+}
+
+@test "Ctrl-C during a --now scan keeps the older background result" {
+  run run_plugin_tty "$_STUBS$_P10K_READY$_SLOW_SCAN" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'SCANNING' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Stopped (Ctrl-C)."*"to upgrade"* ]] || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -375,4 +685,75 @@ print -r -- 'rm -f \$(_zpun_rate_limit_stamp_path); _dispatch_ready' > \$TMP_DIR
     'P1> ' $'source $TMP_DIR/late.zsh\n' \
     '(P2> |Update all)'
   _assert_notice
+}
+
+# ---------------------------------------------------------------------------
+# A prompt can sit open while the package is upgraded somewhere else
+# ---------------------------------------------------------------------------
+
+# _NPM_ELSEWHERE — rc text: npm offers foo 1.0.0 → 1.1.0, and foo is upgraded
+# to 1.2.0 by hand while the question is on screen.
+_NPM_ELSEWHERE='
+path=( $TMP_DIR/bin $path )
+print 1.0.0 > $TMP_DIR/installed
+_zpun_collect_outdated() { print -r -- $'\''npm\tfoo\t1.0.0\t1.1.0'\'' }
+functions -c _zpun_ui_read_choice _real_read_choice
+_zpun_ui_read_choice() {
+  [[ $1 == *"$_CHANGE_AT"* ]] && print 1.2.0 > $TMP_DIR/installed
+  _real_read_choice "$@"
+}
+'
+
+# _stub_npm — npm whose one global, foo, has its version in $TMP_DIR/installed.
+_stub_npm() {
+  _stub npm <<EOF_NPM
+#!/bin/bash
+case "\$1" in
+  ls) echo "/p/lib:lib@"; echo "/p/lib/node_modules/foo:foo@\$(cat $TMP_DIR/installed)" ;;
+  install) echo "\${3##*@}" > $TMP_DIR/installed ;;
+esac
+EOF_NPM
+}
+
+@test "answering an old prompt with y does not downgrade" {
+  _stub_npm
+  run run_plugin_tty "$_NPM_ELSEWHERE
+_CHANGE_AT='Update all'" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"foo is now 1.2.0, skipped"* ]] || return 1
+  [ "$(cat "$TMP_DIR/installed")" = "1.2.0" ]
+}
+
+@test "answering an old per-package prompt with y does not downgrade" {
+  _stub_npm
+  run run_plugin_tty "$_NPM_ELSEWHERE
+_CHANGE_AT='update npm foo'" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' s \
+    'update npm foo*\]' y \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"foo is now 1.2.0, skipped"* ]] || return 1
+  [ "$(cat "$TMP_DIR/installed")" = "1.2.0" ]
+}
+
+@test "Ctrl-C while the installed version is being checked installs nothing" {
+  _stub npm <<'EOF_NPM'
+#!/bin/bash
+case "$1" in
+  ls) echo CHECKING >&2; echo CHECKING > /dev/tty; sleep 3; echo "/p/lib/node_modules/foo:foo@1.0.0" ;;
+  install) echo "START:foo" ;;
+esac
+EOF_NPM
+  run run_plugin_tty "
+path=( \$TMP_DIR/bin \$path )
+_zpun_collect_outdated() { print -r -- \$'npm\tfoo\t1.0.0\t1.1.0' }" \
+    'P1> ' $'zsh-pkg-update-nag --now\n' \
+    'Update all*›' y \
+    'CHECKING' $'\003' \
+    'P2> '
+  _assert_stopped
 }

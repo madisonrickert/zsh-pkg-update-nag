@@ -12,11 +12,11 @@ teardown() { teardown_env ; }
     _zpun_ui_prompt_and_upgrade \"\${lines[@]}\" <<< 'n'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"2 updates available"* ]]
-  [[ "$output" == *"Update all?"* ]]
-  [[ "$output" == *"Skipped."* ]]
-  [[ "$output" != *"fixture upgraded"* ]]
-  [[ "$output" != *"fixture installed"* ]]
+  [[ "$output" == *"2 updates available"* ]] || return 1
+  [[ "$output" == *"Update all?"* ]] || return 1
+  [[ "$output" == *"Skipped."* ]] || return 1
+  [[ "$output" != *"fixture upgraded"* ]] || return 1
+  [[ "$output" != *"fixture installed"* ]] || return 1
 }
 
 @test "tier-1 'Y' upgrades all packages" {
@@ -26,9 +26,9 @@ teardown() { teardown_env ; }
     _zpun_ui_prompt_and_upgrade \"\${lines[@]}\" <<< 'y'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"brew fixture upgraded: gh"* ]]
-  [[ "$output" == *"npm fixture installed"* ]]
-  [[ "$output" == *"Done."* ]]
+  [[ "$output" == *"brew fixture upgraded: gh"* ]] || return 1
+  [[ "$output" == *"npm fixture installed"* ]] || return 1
+  [[ "$output" == *"Done."* ]] || return 1
 }
 
 @test "tier-2 's' then 'y','n' upgrades only the first" {
@@ -38,9 +38,9 @@ teardown() { teardown_env ; }
     _zpun_ui_prompt_and_upgrade \"\${lines[@]}\" <<< 'syn'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"brew fixture upgraded: gh"* ]]
-  [[ "$output" != *"npm fixture installed"* ]]
-  [[ "$output" == *"Done."* ]]
+  [[ "$output" == *"brew fixture upgraded: gh"* ]] || return 1
+  [[ "$output" != *"npm fixture installed"* ]] || return 1
+  [[ "$output" == *"Done."* ]] || return 1
 }
 
 @test "collect returns nothing when all managers report empty" {
@@ -54,11 +54,11 @@ teardown() { teardown_env ; }
   # Export so the per-provider subshell inherits the override.
   run run_plugin_zsh "export zsh_pkg_update_nag_gem=all; _zpun_collect_outdated"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'brew\tgh\t2.60.0\t2.62.0'* ]]
-  [[ "$output" == *$'npm\tpnpm\t9.0.0\t9.5.1'* ]]
-  [[ "$output" == *$'uv\truff\t0.6.0\t0.6.4'* ]]
-  [[ "$output" == *$'gem\trails\t7.1.0\t7.2.0'* ]]
-  [[ "$output" == *$'cargo\tripgrep\t13.0.0\t14.1.0'* ]]
+  [[ "$output" == *$'brew\tgh\t2.60.0\t2.62.0'* ]] || return 1
+  [[ "$output" == *$'npm\tpnpm\t9.0.0\t9.5.1'* ]] || return 1
+  [[ "$output" == *$'uv\truff\t0.6.0\t0.6.4'* ]] || return 1
+  [[ "$output" == *$'gem\trails\t7.1.0\t7.2.0'* ]] || return 1
+  [[ "$output" == *$'cargo\tripgrep\t13.0.0\t14.1.0'* ]] || return 1
 }
 
 @test "collect emits only well-formed manager rows (regression for #4)" {
@@ -130,12 +130,12 @@ teardown() { teardown_env ; }
   # Anchor on line-start: `npm\t` is also a substring of `pnpm\t`, so an
   # unanchored pattern would always match and never actually verify filtering.
   local re=$'(^|\n)npm\t'
-  [[ ! "$output" =~ $re ]]
+  [[ ! "$output" =~ $re ]] || return 1
   re=$'(^|\n)uv\t'
-  [[ ! "$output" =~ $re ]]
+  [[ ! "$output" =~ $re ]] || return 1
   re=$'(^|\n)gem\t'
-  [[ ! "$output" =~ $re ]]
-  [[ "$output" == *$'brew\tgh\t'* ]]   # brew is unfiltered (no min_age_brew set)
+  [[ ! "$output" =~ $re ]] || return 1
+  [[ "$output" == *$'brew\tgh\t'* ]] || return 1   # brew is unfiltered (no min_age_brew set)
 }
 
 @test "min-age per-manager override of 0 disables filtering for that manager only" {
@@ -147,7 +147,7 @@ teardown() { teardown_env ; }
     "
   [ "$status" -eq 0 ]
   # npm rows survive because the per-manager override forces gating off.
-  [[ "$output" == *$'npm\tpnpm'* ]]
+  [[ "$output" == *$'npm\tpnpm'* ]] || return 1
 }
 
 @test "upgrade_all bails out on Ctrl-C without running any upgrades" {
@@ -158,10 +158,10 @@ teardown() { teardown_env ; }
     _zpun_ui_upgrade_all \"\${lines[@]}\"
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Stopped (Ctrl-C)."* ]]
-  [[ "$output" != *"fixture upgraded"* ]]
-  [[ "$output" != *"fixture installed"* ]]
-  [[ "$output" != *"Done."* ]]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"fixture upgraded"* ]] || return 1
+  [[ "$output" != *"fixture installed"* ]] || return 1
+  [[ "$output" != *"Done."* ]] || return 1
 }
 
 @test "upgrade_individually bails out on Ctrl-C without prompting" {
@@ -172,10 +172,10 @@ teardown() { teardown_env ; }
     _zpun_ui_upgrade_individually \"\${lines[@]}\" <<< 'yy'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Stopped (Ctrl-C)."* ]]
-  [[ "$output" != *"fixture upgraded"* ]]
-  [[ "$output" != *"fixture installed"* ]]
-  [[ "$output" != *"update brew gh"* ]]
+  [[ "$output" == *"Stopped (Ctrl-C)."* ]] || return 1
+  [[ "$output" != *"fixture upgraded"* ]] || return 1
+  [[ "$output" != *"fixture installed"* ]] || return 1
+  [[ "$output" != *"update brew gh"* ]] || return 1
 }
 
 @test "_zpun_run_upgrade builds correct pinned command per manager" {
@@ -189,16 +189,93 @@ teardown() { teardown_env ; }
     _zpun_run_upgrade cargo ripgrep 14.1.0
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *"brew upgrade pnpm"* ]]
-  [[ "$output" == *"npm install -g typescript@5.4.5"* ]]
-  [[ "$output" == *"pnpm add -g rollup@4.30.5"* ]]
-  [[ "$output" == *"bun add -g is-number@7.0.0"* ]]
-  [[ "$output" == *"uv tool install --force ruff==0.6.3"* ]]
-  [[ "$output" == *"gem install rails -v 7.1.5"* ]]
+  [[ "$output" == *"brew upgrade pnpm"* ]] || return 1
+  [[ "$output" == *"npm install -g typescript@5.4.5"* ]] || return 1
+  [[ "$output" == *"pnpm add -g rollup@4.30.5"* ]] || return 1
+  [[ "$output" == *"bun add -g is-number@7.0.0"* ]] || return 1
+  [[ "$output" == *"uv tool install --force ruff==0.6.3"* ]] || return 1
+  [[ "$output" == *"gem install rails -v 7.1.5"* ]] || return 1
   # cargo upgrades via cargo-update; with no min-age set it tracks latest and
   # adds no --cooldown. The version arg is ignored (cooldown is cargo's pin).
-  [[ "$output" == *"cargo install-update ripgrep"* ]]
-  [[ "$output" != *"--cooldown"* ]]
+  [[ "$output" == *"cargo install-update ripgrep"* ]] || return 1
+  [[ "$output" != *"--cooldown"* ]] || return 1
+}
+
+# ---------------------------------------------------------------------------
+# Before installing an exact version, check the scan's row still holds
+# ---------------------------------------------------------------------------
+
+# _recheck <npm ls line> — upgrade foo 1.0.0 → 1.1.0, then bar, with an npm
+# that lists the given line and bar 1.0.0.
+_recheck() {
+  _stub npm <<EOF_NPM
+#!/bin/bash
+case "\$1" in
+  ls) printf '%s\n' "$1" "/p/bar:bar@1.0.0" ;;
+  install) echo "RAN:\$3" ;;
+esac
+EOF_NPM
+  PATH="$TMP_DIR/bin:$PATH" run_plugin_zsh "
+    NO_COLOR=1
+    _zpun_ui_upgrade_all \$'npm\tfoo\t1.0.0\t1.1.0' \$'npm\tbar\t1.0.0\t1.1.0'
+  "
+}
+
+@test "re-check: an unchanged package is upgraded" {
+  run _recheck "/p/foo:foo@1.0.0"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RAN:foo@1.1.0"*"RAN:bar@1.1.0"*"Done."* ]] || return 1
+}
+
+@test "re-check: a package that changed is skipped, and the rest go on" {
+  run _recheck "/p/foo:foo@1.2.0"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"foo is now 1.2.0, skipped"*"RAN:bar@1.1.0"*"Done."* ]] || return 1
+  [[ "$output" != *"RAN:foo"* ]] || return 1
+  [[ "$output" != *"upgrade failed"* ]] || return 1
+}
+
+@test "re-check: a package that was removed is not reinstalled" {
+  run _recheck "/p/other:other@1.0.0"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"foo is no longer installed, skipped"*"RAN:bar@1.1.0"* ]] || return 1
+  [[ "$output" != *"RAN:foo"* ]] || return 1
+}
+
+@test "re-check: an unreadable list skips the package and says so" {
+  printf '#!/bin/bash\n[ "$1" = install ] && echo "RAN:$3"\nexit 1\n' | _stub npm
+  PATH="$TMP_DIR/bin:$PATH" run run_plugin_zsh "
+    NO_COLOR=1
+    _zpun_run_upgrade npm foo 1.1.0 1.0.0
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read the installed version of foo, skipped"* ]] || return 1
+  [[ "$output" != *"RAN:"* ]] || return 1
+}
+
+@test "re-check: pnpm, bun and uv are checked too" {
+  local m
+  printf '#!/bin/bash\n[ "$1" = ls ] && echo '"'"'[{"dependencies":{"foo":{"version":"1.2.0"}}}]'"'"' || echo "RAN:$*"\n' | _stub pnpm
+  printf '#!/bin/bash\n[ "$1" = pm ] && echo "└── foo@1.2.0" || echo "RAN:$*"\n' | _stub bun
+  printf '#!/bin/bash\n[ "$2" = list ] && echo "foo v1.2.0" || echo "RAN:$*"\n' | _stub uv
+  for m in pnpm bun uv; do
+    PATH="$TMP_DIR/bin:$PATH" run run_plugin_zsh "NO_COLOR=1; _zpun_run_upgrade $m foo 1.1.0 1.0.0"
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" == *"foo is now 1.2.0, skipped"* ]] || return 1
+    [[ "$output" != *"RAN:"* ]] || return 1
+  done
+}
+
+# None of these can be downgraded by us: brew and cargo take no version, and
+# gem keeps the newer version beside the older one.
+@test "re-check: brew, cargo and gem run only their upgrade command" {
+  local m
+  for m in brew cargo gem; do
+    printf '#!/bin/bash\necho "RAN:$*"\n' | _stub "$m"
+    PATH="$TMP_DIR/bin:$PATH" run run_plugin_zsh "NO_COLOR=1; _zpun_run_upgrade $m foo 1.1.0 1.0.0"
+    [ "$status" -eq 0 ] || return 1
+    [ "$(grep -c '^RAN:' <<< "$output")" -eq 1 ] || return 1
+  done
 }
 
 @test "_zpun_run_upgrade brew leaves Homebrew's own confirmation alone by default" {
@@ -206,16 +283,16 @@ teardown() { teardown_env ; }
   # carry information the nag summary can't — the default must not skip them.
   run run_plugin_zsh "_zpun_run_upgrade brew gh"
   [ "$status" -eq 0 ]
-  [[ "$output" != *"--yes"* ]]
-  [[ "$output" == *"brew fixture upgraded: gh"* ]]
+  [[ "$output" != *"--yes"* ]] || return 1
+  [[ "$output" == *"brew fixture upgraded: gh"* ]] || return 1
 }
 
 @test "_zpun_run_upgrade brew passes --yes when brew_ask is off" {
   run run_plugin_zsh "zsh_pkg_update_nag_brew_ask=off; _zpun_run_upgrade brew gh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"brew upgrade --yes gh"* ]]
+  [[ "$output" == *"brew upgrade --yes gh"* ]] || return 1
   # The flag must not displace the package name.
-  [[ "$output" == *"brew fixture upgraded: gh"* ]]
+  [[ "$output" == *"brew fixture upgraded: gh"* ]] || return 1
 }
 
 @test "_zpun_run_upgrade cargo forwards --cooldown when min-age is set" {
@@ -224,7 +301,7 @@ teardown() { teardown_env ; }
   # cooldown the scan applied.
   run run_plugin_zsh "zsh_pkg_update_nag_min_age_cargo=7; _zpun_run_upgrade cargo ripgrep 14.1.0"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"cargo install-update ripgrep --cooldown 7d"* ]]
+  [[ "$output" == *"cargo install-update ripgrep --cooldown 7d"* ]] || return 1
 }
 
 @test "_zpun_run_upgrade bun installs a prerelease exactly, then saves its range" {
@@ -272,8 +349,8 @@ bun fixture installed: add -g typescript@^7.2.0-dev.2" ]
 @test "_zpun_run_upgrade without a version falls back to latest-tracking" {
   run run_plugin_zsh "_zpun_run_upgrade npm typescript; _zpun_run_upgrade gem rails"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"npm install -g typescript@latest"* ]]
-  [[ "$output" == *"gem update rails"* ]]
+  [[ "$output" == *"npm install -g typescript@latest"* ]] || return 1
+  [[ "$output" == *"gem update rails"* ]] || return 1
 }
 
 @test "collect resolve-mode rewrites npm row to held-back target" {
@@ -285,10 +362,10 @@ bun fixture installed: add -g typescript@^7.2.0-dev.2" ]
     _zpun_collect_outdated
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'npm\ttypescript\t5.4.0\t5.4.5'* ]]
+  [[ "$output" == *$'npm\ttypescript\t5.4.0\t5.4.5'* ]] || return 1
   # pnpm 9.5.1 is the only version above current 9.0.0 and it's too new → hidden.
   local re=$'(^|\n)npm\tpnpm\t'
-  [[ ! "$output" =~ $re ]]
+  [[ ! "$output" =~ $re ]] || return 1
 }
 
 @test "collect gate-mode (brew) is unaffected by npm resolve threshold" {
@@ -298,5 +375,5 @@ bun fixture installed: add -g typescript@^7.2.0-dev.2" ]
   "
   [ "$status" -eq 0 ]
   # brew has no min_age set → its rows pass through unchanged (gate mode).
-  [[ "$output" == *$'brew\tgh\t2.60.0\t2.62.0'* ]]
+  [[ "$output" == *$'brew\tgh\t2.60.0\t2.62.0'* ]] || return 1
 }

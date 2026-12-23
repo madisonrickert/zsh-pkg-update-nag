@@ -56,6 +56,29 @@ _zpun_provider_npm() {
   done <<< "$raw" | _zpun_filter_newer | _zpun_filter_by_allowlist npm
 }
 
+# _zpun_installed_version_npm <name> — print the version installed right now,
+# from npm's local listing. Returns 1 if the package isn't in the list, 2 if
+# there is no list. npm exits non-zero over unrelated dependency problems and
+# still prints the list, so its status is ignored.
+_zpun_installed_version_npm() {
+  emulate -L zsh
+  setopt local_options
+
+  local raw line version
+  raw=$(npm ls -g --depth=0 --parseable --long 2>/dev/null)
+  [[ -n $raw ]] || return 2
+  # Format: path:name@version[:link target]. The first line is the prefix
+  # itself, as `name@` with no version.
+  for line in ${(f)raw}; do
+    [[ $line == *:"$1"@* ]] || continue
+    version=${${line##*:"$1"@}%%:*}
+    [[ -n $version ]] || continue
+    print -r -- "$version"
+    return 0
+  done
+  return 1
+}
+
 # _zpun_min_age_lookup_npm <name> <version> — query the npm registry through
 # the npm CLI (which respects user proxy / auth config). We fetch the full
 # `time` map as JSON and pick the version key with jq, because npm's

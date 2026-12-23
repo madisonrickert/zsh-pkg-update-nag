@@ -179,8 +179,62 @@ _zpun_timeout_prefix() {
   fi
 }
 
+# _zpun_run_cmd <argv…> — announce and run one upgrade command. Returns its
+# status, or 130 if Ctrl-C arrived while it ran, whatever it returned itself.
+# On 130 it also sets _ZPUN_INTERRUPTED, if a run has declared it. Once that
+# flag is set, no further command starts.
+#
+# An interactive shell gives each command its own process group, and Ctrl-C
+# goes to that group alone. An upgrader that catches it and exits by itself
+# (Homebrew exits 130, others 0) then looks like any other result from here.
+# The subshell is in the same group, so its trap sees the signal too.
+_zpun_run_cmd() {
+  emulate -L zsh
+  setopt local_options
+
+  (( ${_ZPUN_INTERRUPTED:-0} )) && return 130
+  _zpun_ui_info "→ $*"
+
+  integer hit=0 rc=0
+  ( trap 'hit=1' INT; "$@"; rc=$?; (( hit )) && exit 130; exit $rc )
+  rc=$?
+  (( rc == 130 && ${+_ZPUN_INTERRUPTED} )) && _ZPUN_INTERRUPTED=1
+  return $rc
+}
+
+# _zpun_still_installed <manager> <package> <current> — 0 if <current> is
+# still what's installed. Otherwise says why the package is skipped and
+# returns 1. A prompt can sit open while the package is upgraded elsewhere, and
+# installing the scan's exact version would then downgrade it. A list we can't
+# read is a reason to skip too: installing blind could do the same.
+_zpun_still_installed() {
+  emulate -L zsh
+  setopt local_options
+
+  local manager=$1 pkg=$2 current=$3 installed
+  integer rc=0
+  # Sourced inside the substitution, so nothing is added to the user's shell.
+  installed=$(source "$_ZPUN_DIR/lib/providers/${manager}.zsh" \
+    && "_zpun_installed_version_${manager}" "$pkg" < /dev/null)
+  rc=$?
+  (( ${_ZPUN_INTERRUPTED:-0} )) && return 1
+  case $rc in
+    0)
+      [[ $installed == "$current" ]] && return 0
+      _zpun_ui_info "  ${pkg} is now ${installed}, skipped"
+      ;;
+    1) _zpun_ui_info "  ${pkg} is no longer installed, skipped" ;;
+    *) _zpun_ui_error "  could not read the installed version of ${pkg}, skipped" ;;
+  esac
+  return 1
+}
+
 # _zpun_run_upgrade — execute a single upgrade command array-style.
-# Arguments: <manager> <package> [<version>]
+# Arguments: <manager> <package> [<version> [<current>]]
+# With <current>, the version the scan found installed, a package that has
+# changed since is skipped, for the managers that would install an older version
+# over a newer one. brew and cargo take no version from us, and gem keeps the
+# newer version beside the older. A skip is not a failure: it returns 0.
 # When version is provided, npm/pnpm/bun/uv/gem pin to that exact version.
 # A bun prerelease then takes a second command that saves its version range.
 # When omitted, those fall back to latest-tracking commands.
@@ -193,8 +247,13 @@ _zpun_run_upgrade() {
   emulate -L zsh
   setopt local_options
 
-  local manager=$1 pkg=$2 version=${3:-}
+  local manager=$1 pkg=$2 version=${3:-} current=${4:-}
   local -a cmd
+
+  if [[ -n $version && -n $current && $manager == (npm|pnpm|bun|uv) ]]; then
+    _zpun_still_installed "$manager" "$pkg" "$current" || return 0
+  fi
+
   case $manager in
     brew)
       # Homebrew defaults to ask-mode: `brew upgrade` prints the plan and
@@ -239,8 +298,7 @@ _zpun_run_upgrade() {
     *)    _zpun_ui_error "unknown manager: $manager"; return 2 ;;
   esac
 
-  _zpun_ui_info "→ ${cmd[*]}"
-  "${cmd[@]}" || return
+  _zpun_run_cmd "${cmd[@]}" || return
 
   # A bun prerelease (hyphen ahead of any +build) needs a second command to
   # save its `^` range: bun stops listing a global pinned to an exact
@@ -249,10 +307,29 @@ _zpun_run_upgrade() {
   # user approved. Checked inline: min_age.zsh isn't loaded here by default.
   if [[ $manager == bun && ${version%%+*} == *-* ]]; then
     cmd=(bun add -g "${pkg}@^${version}")
-    _zpun_ui_info "→ ${cmd[*]}"
-    "${cmd[@]}" || _zpun_ui_error "  installed ${pkg} ${version}, but bun could not save its version range; later prereleases may not be listed"
+    _zpun_run_cmd "${cmd[@]}" || _zpun_ui_error "  installed ${pkg} ${version}, but bun could not save its version range; later prereleases may not be listed"
   fi
   return 0
+}
+
+# _zpun_retire_older_results — drop whatever this shell still has waiting to be
+# shown: its background scan's result, leftovers it adopted, and the hooks and
+# flags that would deliver them. For a foreground scan that has just completed
+# and is about to show a newer list. Files of other live shells are theirs.
+_zpun_retire_older_results() {
+  emulate -L zsh
+  setopt local_options
+
+  local pending=$(_zpun_pending_path)
+  local REPLY
+  # A background scan of ours can still be running only if it outlived the
+  # lock's stale limit. It leaves an "err" result, which is never shown.
+  _zpun_own_scan_pid "${pending:h}" && kill -TERM $REPLY 2>/dev/null
+  rm -f "$pending" "${_ZPUN_LEFTOVER_PENDING[@]}" 2>/dev/null
+  precmd_functions=( ${precmd_functions:#_zpun_precmd_nag} )
+  preexec_functions=( ${preexec_functions:#_zpun_preexec_mark} )
+  unset _ZPUN_LEFTOVER_PENDING _ZPUN_PRECMD_ANNOUNCED _ZPUN_P10K_DEFERRED \
+    _ZPUN_AT_STARTUP _ZPUN_SCAN_IN_FLIGHT
 }
 
 # _zpun_main — orchestrate guard → rate-limit → collect → prompt → stamp.
@@ -266,12 +343,13 @@ _zpun_main() {
   _zpun_rate_limit_is_due || return 0
 
   _zpun_rate_limit_acquire_lock || return 0
-  # _ZPUN_INTERRUPTED is the trap → upgrade-loop signal: a Ctrl-C that hits
-  # mid-upgrade fires the trap (which cleans up state and disarms itself),
+  # _ZPUN_INTERRUPTED is the trap → upgrade-loop signal: a Ctrl-C between
+  # upgrades fires the trap (which cleans up state and disarms itself),
   # but control returns to the next loop iteration unless we explicitly
-  # check. The upgrade loops in lib/ui.zsh test this flag before each upgrade and
+  # check. The upgrade loops in lib/ui.zsh test this flag around each upgrade and
   # bail out instead of charging ahead with the next package. The prompts
-  # there set it themselves (see _zpun_ui_read_choice).
+  # there set it themselves (see _zpun_ui_read_choice), and so does
+  # _zpun_run_cmd for a Ctrl-C during an upgrade.
   typeset -g _ZPUN_INTERRUPTED=0
   # Safety net: if the user Ctrl-C's mid-scan or the shell exits during the
   # check, end the capture (restores the tty and replays any buffered
@@ -288,12 +366,22 @@ _zpun_main() {
   local -a outdated
   outdated=( ${(f)"$(_zpun_collect_outdated)"} )
 
-  if (( ${#outdated} )); then
-    # _zpun_ui_present owns the teardown: it ends the capture after its mode
-    # handler returns, replaying type-ahead onto the next prompt.
-    _zpun_ui_present "${outdated[@]}"
-  else
+  if (( _ZPUN_INTERRUPTED )); then
+    # Whatever was collected so far is partial, and there is no prompt to
+    # answer. Older results still waiting to be shown stay: nothing newer
+    # replaces them. The trap has already cleaned up; ending the capture is
+    # repeated in case the signal landed inside it.
     _zpun_input_capture_end
+    _zpun_ui_info "Stopped (Ctrl-C)."
+  else
+    _zpun_retire_older_results
+    if (( ${#outdated} )); then
+      # _zpun_ui_present owns the teardown: it ends the capture after its mode
+      # handler returns, replaying type-ahead onto the next prompt.
+      _zpun_ui_present "${outdated[@]}"
+    else
+      _zpun_input_capture_end
+    fi
   fi
 
   _zpun_rate_limit_stamp

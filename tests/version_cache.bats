@@ -11,8 +11,8 @@ teardown() { teardown_env ; }
     _zpun_min_age_versions_cache_get uv ruff
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'0.6.4\t1577000000\tstable'* ]]
-  [[ "$output" == *$'0.6.0\t1576000000\tstable'* ]]
+  [[ "$output" == *$'0.6.4\t1577000000\tstable'* ]] || return 1
+  [[ "$output" == *$'0.6.0\t1576000000\tstable'* ]] || return 1
 }
 
 @test "versions cache: get misses when TTL is zero" {
@@ -27,8 +27,8 @@ teardown() { teardown_env ; }
 @test "versions cache: safe_name encodes scoped npm names" {
   run run_plugin_zsh "_zpun_min_age_versions_safe_name '@types/node'"
   [ "$status" -eq 0 ]
-  [[ "$output" != *"/"* ]]
-  [[ "$output" != *"@"* ]]
+  [[ "$output" != *"/"* ]] || return 1
+  [[ "$output" != *"@"* ]] || return 1
 }
 
 @test "versions cache: scoped name round-trips through put/get" {
@@ -37,7 +37,7 @@ teardown() { teardown_env ; }
     _zpun_min_age_versions_cache_get npm '@types/node'
   "
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'20.0.0\t1577000000\tstable'* ]]
+  [[ "$output" == *$'20.0.0\t1577000000\tstable'* ]] || return 1
 }
 
 @test "versions cache: get returns one line per row" {

@@ -25,6 +25,14 @@ teardown_env() {
   rm -rf "$TMP_DIR"
 }
 
+# _stub <command> — install stdin as an executable in $TMP_DIR/bin. Put that
+# directory ahead of the fixtures on PATH to use it.
+_stub() {
+  mkdir -p "$TMP_DIR/bin"
+  cat > "$TMP_DIR/bin/$1"
+  chmod +x "$TMP_DIR/bin/$1"
+}
+
 # run_plugin_zsh <zsh -c args…> — invoke zsh in a way that sources the plugin.
 # We bypass interactive guards by sourcing the library files directly and
 # calling functions rather than relying on the source-time auto-run.

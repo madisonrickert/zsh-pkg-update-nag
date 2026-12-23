@@ -38,6 +38,22 @@ _zpun_provider_pnpm() {
   ' 2>/dev/null | _zpun_filter_newer | _zpun_filter_by_allowlist pnpm
 }
 
+# _zpun_installed_version_pnpm <name> — print the version installed right now.
+# Returns 1 if the package isn't in pnpm's list, 2 if there is no list. The
+# list is an array: recent pnpm keeps globals in separate projects.
+_zpun_installed_version_pnpm() {
+  emulate -L zsh
+  setopt local_options
+
+  local raw version
+  raw=$(pnpm ls -g --depth=0 --json 2>/dev/null)
+  [[ -n $raw ]] || return 2
+  version=$(print -r -- "$raw" | jq -r --arg n "$1" \
+    '[.[].dependencies[$n].version // empty][0] // empty' 2>/dev/null) || return 2
+  [[ -n $version ]] || return 1
+  print -r -- "$version"
+}
+
 # _zpun_min_age_lookup_pnpm <name> <version> — npm registry's JSON metadata
 # exposes a `.time` map of version → ISO-8601. pnpm resolves from the same
 # registry, so the answer is identical to npm's; we hit the registry directly
