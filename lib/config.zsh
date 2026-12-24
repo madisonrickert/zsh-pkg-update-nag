@@ -45,7 +45,7 @@ _zpun_config_load() {
 }
 
 # _zpun_manager_enabled <manager> — 0 if this manager should be scanned, 1 if skipped.
-# A manager is enabled if its config variable is "all" or a non-empty array.
+# A manager is enabled if its config variable is "all" or names a package.
 _zpun_manager_enabled() {
   emulate -L zsh
   setopt local_options
@@ -53,13 +53,17 @@ _zpun_manager_enabled() {
   local manager=$1
   local varname="zsh_pkg_update_nag_${manager}"
   local -a as_array
-  local as_string
+  local as_string item
 
   # Capture both scalar and array forms.
   if [[ ${(t)${(P)varname}} == *array* ]]; then
     as_array=( "${(@P)varname}" )
-    (( ${#as_array} )) || return 1
-    return 0
+    # An array can contain only empty values (e.g. ("$OPTIONAL_PACKAGE")).
+    # Treat it like a blank scalar: it names no package, not every package.
+    for item in "${as_array[@]}"; do
+      [[ -n ${item//[[:space:]]/} ]] && return 0
+    done
+    return 1
   fi
 
   as_string=${(P)varname}
@@ -69,7 +73,7 @@ _zpun_manager_enabled() {
 }
 
 # _zpun_manager_allowlist <manager> — echo the allowlist for this manager.
-# Empty output means "accept everything".
+# Empty output alone is ambiguous; check whether the manager is enabled.
 _zpun_manager_allowlist() {
   emulate -L zsh
   setopt local_options
@@ -96,7 +100,7 @@ _zpun_manager_allowlist() {
 }
 
 # _zpun_filter_by_allowlist <manager> — read TSV from stdin, drop rows whose
-# first field isn't in the manager's allowlist (empty allowlist = pass-through).
+# first field isn't in the manager's allowlist (only "all" is pass-through).
 _zpun_filter_by_allowlist() {
   emulate -L zsh
   setopt local_options
@@ -107,7 +111,12 @@ _zpun_filter_by_allowlist() {
   allow=( ${allow:#} )
 
   if (( ${#allow} == 0 )); then
-    cat
+    if _zpun_manager_enabled "$manager"; then
+      cat
+    else
+      # Drain provider output but never turn an empty list into "all".
+      cat >/dev/null
+    fi
     return
   fi
 

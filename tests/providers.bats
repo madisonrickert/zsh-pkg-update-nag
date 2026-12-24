@@ -429,3 +429,21 @@ EOF
     [ "${lines[${#lines[@]}-1]}" = "|2" ] || return 1
   done
 }
+
+@test "empty array allowlist entries disable rather than broaden a manager" {
+  run run_plugin_zsh 'zsh_pkg_update_nag_npm=("" ""); _zpun_manager_enabled npm && echo ON || echo OFF; _zpun_provider_npm'
+  [ "$status" -eq 0 ]
+  [ "$output" = OFF ]
+}
+
+@test "whitespace-only array allowlist disables a manager" {
+  run run_plugin_zsh "zsh_pkg_update_nag_npm=(' ' \$'\t'); _zpun_manager_enabled npm && echo ON || echo OFF"
+  [ "$status" -eq 0 ]
+  [ "$output" = OFF ]
+}
+
+@test "array allowlist with blank entries still offers its named package only" {
+  run run_plugin_zsh 'zsh_pkg_update_nag_npm=("" " " typescript); _zpun_manager_enabled npm && echo ON || echo OFF; _zpun_provider_npm'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'ON\ntypescript\t5.4.0\t5.5.0' ]
+}
