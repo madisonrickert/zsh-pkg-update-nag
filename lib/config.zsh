@@ -46,24 +46,25 @@ _zpun_config_load() {
 
 # _zpun_manager_enabled <manager> — 0 if this manager should be scanned, 1 if skipped.
 # A manager is enabled if its config variable is "all" or names a package.
+# An array whose only entry is "all" or "off" means the same as the string.
 _zpun_manager_enabled() {
   emulate -L zsh
-  setopt local_options
+  setopt local_options extended_glob
 
   local manager=$1
   local varname="zsh_pkg_update_nag_${manager}"
   local -a as_array
-  local as_string item
+  local as_string
 
   # Capture both scalar and array forms.
   if [[ ${(t)${(P)varname}} == *array* ]]; then
     as_array=( "${(@P)varname}" )
     # An array can contain only empty values (e.g. ("$OPTIONAL_PACKAGE")).
     # Treat it like a blank scalar: it names no package, not every package.
-    for item in "${as_array[@]}"; do
-      [[ -n ${item//[[:space:]]/} ]] && return 0
-    done
-    return 1
+    as_array=( "${(@)as_array:#[[:space:]]#}" )
+    (( ${#as_array} )) || return 1
+    [[ ${#as_array} == 1 && ${as_array[1]} == off ]] && return 1
+    return 0
   fi
 
   as_string=${(P)varname}
@@ -76,7 +77,7 @@ _zpun_manager_enabled() {
 # Empty output alone is ambiguous; check whether the manager is enabled.
 _zpun_manager_allowlist() {
   emulate -L zsh
-  setopt local_options
+  setopt local_options extended_glob
 
   local manager=$1
   local varname="zsh_pkg_update_nag_${manager}"
@@ -85,6 +86,8 @@ _zpun_manager_allowlist() {
 
   if [[ ${(t)${(P)varname}} == *array* ]]; then
     as_array=( "${(@P)varname}" )
+    as_array=( "${(@)as_array:#[[:space:]]#}" )
+    [[ ${#as_array} == 1 && ${as_array[1]} == all ]] && return 0
     print -r -- "${(F)as_array}"
     return 0
   fi

@@ -513,3 +513,15 @@ EOF_BREW
   [[ "$output" == *$'bun\tsemver\t7.5.0\t7.6.0'* ]] || return 1
   [[ "$output" != *$'uv\t'* ]] || return 1
 }
+
+@test "allowlist array holding only all or off means all or off" {
+  local v
+  for v in "(all)" "('' all)"; do
+    run _allowlisted "$v"
+    [ "$output" = $'gh\nfd\nexample-app@latest' ] || { echo "$v -> $output"; return 1; }
+  done
+  run run_plugin_zsh "zsh_pkg_update_nag_brew=(off); _zpun_manager_enabled brew && echo ON || echo OFF"
+  [ "$output" = OFF ]
+  run _allowlisted "(all gh)"
+  [ "$output" = gh ]
+}
