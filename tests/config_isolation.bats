@@ -29,3 +29,18 @@ teardown() { teardown_env ; }
   [[ "$output" != *"rollup"* ]] || return 1
   [[ "$output" != *"ruff"* ]] || return 1
 }
+
+@test "blank array allowlist never offers every global package" {
+  cat > "$XDG_CONFIG_HOME/zsh-pkg-update-nag/config.zsh" <<'ZSH'
+zsh_pkg_update_nag_brew=off
+zsh_pkg_update_nag_npm=("${EMPTY_NPM_PACKAGE:-}")
+zsh_pkg_update_nag_pnpm=off
+zsh_pkg_update_nag_bun=off
+zsh_pkg_update_nag_uv=off
+zsh_pkg_update_nag_gem=off
+zsh_pkg_update_nag_cargo=off
+ZSH
+  run run_plugin_zsh "_zpun_collect_outdated"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
