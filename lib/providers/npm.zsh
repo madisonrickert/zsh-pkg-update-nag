@@ -18,16 +18,22 @@ _zpun_provider_npm() {
 
   (( $+commands[npm] )) || return 0
 
-  # A misconfigured npm prefix shouldn't break shell startup.
-  npm config get prefix >/dev/null 2>&1 || {
+  local raw prefix
+  integer rc=0
+  prefix=$(npm config get prefix 2>/dev/null) || {
     _zpun_debug_log "npm: config get prefix failed, skipping provider"
-    return 0
+    return 1
   }
 
-  local raw
   raw=$(npm outdated -g --parseable 2>/dev/null)
-  # Exit 1 is normal here; ignore status and parse whatever came out.
-  [[ -n $raw ]] || return 0
+  rc=$?
+  # npm exits 1 both when something is outdated and when it fails; only a
+  # failure prints no rows. It also fails, with ENOENT, when nothing was ever
+  # installed under a custom prefix, so there is no lib/ to list.
+  if [[ -z $raw ]]; then
+    (( rc )) && [[ -e $prefix/lib ]] && return 1
+    return 0
+  fi
 
   (( $+functions[_zpun_filter_newer] )) \
     || source "$_ZPUN_NPM_LIB_DIR/min_age.zsh"

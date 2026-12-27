@@ -86,7 +86,7 @@ exec zsh
 
 ### Verify it worked
 
-Open a fresh terminal. The scan runs in the background, so your prompt appears immediately. A dim `(checking…)` notice shows while the scan is running. If results are ready by your first prompt, you get the update prompt (or `All packages up to date.`). If they arrive later, which is usual, the next prompt shows a short notice instead, so nothing interrupts your typing.
+Open a fresh terminal. The scan runs in the background, so your prompt appears immediately. A dim `(checking…)` notice shows while the scan is running. If results are ready by your first prompt, you get the update prompt (or `All packages up to date.`, or a note that some package managers could not be checked). If they arrive later, which is usual, the next prompt shows a short notice instead, so nothing interrupts your typing.
 
 Confirm detected managers and the computed config any time:
 
@@ -360,6 +360,8 @@ The check is skipped on purpose in any of these cases:
 - Another shell is mid-check (file-lock held).
 
 `--now` ignores all of these except the last, and tells you when another shell is in the way. Only `ZSH_PKG_UPDATE_NAG_DISABLE=1` turns it off.
+
+`No updates found, but some package managers could not be checked.` means a manager's own command failed or timed out, most often because you're offline. Run the debug command below to see which one. RubyGems is the exception: `gem outdated` reports nothing when it can't reach the server, so a failed check looks like no updates.
 
 If you expect a check and it's not running:
 

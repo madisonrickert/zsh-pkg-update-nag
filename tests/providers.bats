@@ -107,7 +107,7 @@ teardown() { teardown_env ; }
 
 @test "bun provider keeps complete rows when bun exits non-zero" {
   ZPUN_FIXTURE_BUN=partial run run_plugin_zsh "_zpun_provider_bun"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 3 ]   # rows are good, but some may be missing
   [ "$output" = "semver	7.5.0	7.6.0" ]
 }
 
@@ -117,12 +117,6 @@ teardown() { teardown_env ; }
   [ "${lines[0]}" = "is-number	6.0.0	7.0.0" ]
   [ "${lines[1]}" = "@scope/x	1.0.0	1.2.0" ]
   [ "${lines[2]}" = "FORCE_COLOR=1" ]
-}
-
-@test "bun provider is silent when bun fails" {
-  ZPUN_FIXTURE_BUN=fail run run_plugin_zsh "_zpun_provider_bun"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
 }
 
 @test "bun versions hook delegates to the npm registry lookup" {
@@ -172,14 +166,6 @@ teardown() { teardown_env ; }
   [ -z "$output" ]
 }
 
-@test "cargo provider stays silent when 'install-update --list' fails" {
-  # A non-zero `--list` (registry unreachable, malformed cooldown, etc.)
-  # must fail-open to an empty result, not surface a partial/garbage row.
-  ZPUN_FIXTURE_CARGO=fail run run_plugin_zsh "_zpun_provider_cargo"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-}
-
 @test "cargo provider forwards --cooldown when min_age threshold is set" {
   # Fixture's default mode emits no Yes rows when --cooldown is passed,
   # simulating native cargo-update cooldown filtering. A configured
@@ -207,7 +193,7 @@ teardown() { teardown_env ; }
   [[ "$output" == *"cargo-edit	0.12.0	0.13.0"* ]] || return 1
 }
 
-@test "cargo provider skips silently when another cargo holds the package-cache lock" {
+@test "cargo provider reports a failed scan when another cargo holds the package-cache lock" {
   # Simulate a concurrent cargo process by holding an exclusive flock on the
   # package-cache file in a background subshell while the provider runs.
   mkdir -p "$TMP_DIR/cargo-home"
@@ -226,14 +212,15 @@ teardown() { teardown_env ; }
       sleep 0.05
     done
     _zpun_provider_cargo
+    print -r -- "rc=$?"
     # Release the coprocess so it can exit cleanly.
     print -p done
     wait
   '
   [ "$status" -eq 0 ]
   # The fixture would normally emit ripgrep + cargo-edit rows; the lock probe
-  # should bail before invoking the fixture, leaving stdout empty.
-  [ -z "$output" ]
+  # should bail before invoking the fixture, without any rows.
+  [ "$output" = "rc=1" ]
 }
 
 # _allowlisted <value> — an allowlist given as a string, as an exported
@@ -446,4 +433,83 @@ EOF
   run run_plugin_zsh 'zsh_pkg_update_nag_npm=("" " " typescript); _zpun_manager_enabled npm && echo ON || echo OFF; _zpun_provider_npm'
   [ "$status" -eq 0 ]
   [ "$output" = $'ON\ntypescript\t5.4.0\t5.5.0' ]
+}
+
+@test "a manager whose listing fails reports a failed scan, not an empty one" {
+  export ZPUN_FIXTURE_BREW=fail ZPUN_FIXTURE_NPM=fail ZPUN_FIXTURE_PNPM=fail \
+    ZPUN_FIXTURE_BUN=fail ZPUN_FIXTURE_UV=fail ZPUN_FIXTURE_GEM=fail ZPUN_FIXTURE_CARGO=fail
+  local m
+  for m in brew npm pnpm bun uv gem cargo; do
+    run run_plugin_zsh "_zpun_provider_$m"
+    [ "$status" -eq 1 ] || { echo "$m -> status $status"; return 1; }
+    [ -z "$output" ] || { echo "$m -> $output"; return 1; }
+  done
+}
+
+@test "a manager with nothing outdated reports a good scan" {
+  export ZPUN_FIXTURE_BREW=empty ZPUN_FIXTURE_NPM=empty ZPUN_FIXTURE_PNPM=empty \
+    ZPUN_FIXTURE_BUN=empty ZPUN_FIXTURE_UV=empty ZPUN_FIXTURE_GEM=empty ZPUN_FIXTURE_CARGO=empty
+  local m
+  for m in brew npm pnpm bun uv gem cargo; do
+    run run_plugin_zsh "_zpun_provider_$m"
+    [ "$status" -eq 0 ] || { echo "$m -> status $status"; return 1; }
+    [ -z "$output" ] || { echo "$m -> $output"; return 1; }
+  done
+}
+
+@test "bun provider: no globals installed is not a failed scan" {
+  ZPUN_FIXTURE_BUN=none run run_plugin_zsh "_zpun_provider_bun"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# _npm_prefix <dir> — an npm whose global prefix is <dir> and whose listing
+# fails the way npm 11 does when <dir>/lib doesn't exist.
+_npm_prefix() {
+  _stub npm <<EOF_NPM
+#!/bin/sh
+[ "\$1" = config ] && { echo "$1"; exit 0; }
+echo "npm error code ENOENT" >&2
+exit 254
+EOF_NPM
+  PATH="$TMP_DIR/bin:$PATH"
+}
+
+@test "npm provider: a global prefix never installed into is not a failed scan" {
+  _npm_prefix "$TMP_DIR/prefix"
+  run run_plugin_zsh "_zpun_provider_npm"
+  [ "$status" -eq 0 ]
+  mkdir -p "$TMP_DIR/prefix/lib"
+  run run_plugin_zsh "_zpun_provider_npm"
+  [ "$status" -eq 1 ]
+}
+
+@test "npm provider: an unreadable npm config is a failed scan" {
+  printf '#!/bin/sh\nexit 1\n' | _stub npm
+  PATH="$TMP_DIR/bin:$PATH" run run_plugin_zsh "_zpun_provider_npm"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
+
+@test "brew provider without jq: a failed half keeps the other half's rows" {
+  _stub brew <<'EOF_BREW'
+#!/bin/sh
+case "$*" in *--cask*) exit 1 ;; esac
+echo gh
+EOF_BREW
+  # Some systems ship jq in /usr/bin, so use a PATH with only what's needed.
+  local tool
+  for tool in env zsh mkdir cat; do ln -s "$(command -v "$tool")" "$TMP_DIR/bin/$tool"; done
+  PATH="$TMP_DIR/bin" run run_plugin_zsh "_zpun_provider_brew"
+  [ "$status" -eq 3 ]
+  [ "$output" = $'gh\t?\t?' ]
+}
+
+@test "collector: a failed manager is reported and the others' rows are kept" {
+  export ZPUN_FIXTURE_UV=fail ZPUN_FIXTURE_BUN=partial
+  run run_plugin_zsh "_zpun_collect_outdated"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *$'npm\ttypescript\t5.4.0\t5.5.0'* ]] || return 1
+  [[ "$output" == *$'bun\tsemver\t7.5.0\t7.6.0'* ]] || return 1
+  [[ "$output" != *$'uv\t'* ]] || return 1
 }

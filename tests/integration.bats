@@ -86,7 +86,7 @@ teardown() { teardown_env ; }
   [ "$status" -eq 0 ]
   [ "$output" = $'bun\ttypescript\t7.2.0-dev.20261205.1\t7.2.0-dev.20261217.1' ]
   ZPUN_FIXTURE_BUN=partial run run_plugin_zsh "$only_bun; _zpun_collect_outdated"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]   # incomplete
   [ "$output" = $'bun\tsemver\t7.5.0\t7.6.0' ]
 }
 

@@ -67,7 +67,12 @@ _zpun_min_age_active() {
 
 # _zpun_collect_outdated — runs each enabled provider with a timeout and
 # aggregates their TSV output into an array. Lines: manager\tname\tcurrent\tlatest.
-# Returns 1 if a provider failed or timed out, so its rows are missing.
+# Returns 1 if a provider failed or timed out, so rows are missing.
+#
+# A provider returns 0 for a good scan, with or without rows, and also when its
+# tool isn't installed or can't list updates at all. 3 means it failed partway:
+# the rows it printed are good, but there may be more. Anything else is a
+# failure, and its output is not used.
 _zpun_collect_outdated() {
   emulate -L zsh
   setopt local_options
@@ -112,7 +117,13 @@ _zpun_collect_outdated() {
 
     _zpun_progress_emit "Checking ${_ZPUN_MANAGER_LABELS[$manager]:-$manager}…"
 
-    if result=$( "${timeout_cmd[@]}" zsh -c "source '$_ZPUN_DIR/lib/config.zsh'; _zpun_config_load; source '$_ZPUN_DIR/lib/providers/${manager}.zsh'; $provider_fn" 2>>"$(_zpun_debug_log_path)" ); then
+    result=$( "${timeout_cmd[@]}" zsh -c "source '$_ZPUN_DIR/lib/config.zsh'; _zpun_config_load; source '$_ZPUN_DIR/lib/providers/${manager}.zsh'; $provider_fn" 2>>"$(_zpun_debug_log_path)" )
+    rc=$?
+    if (( rc )); then
+      incomplete=1
+      _zpun_debug_log "provider $manager exited $rc"
+    fi
+    if (( rc == 0 || rc == 3 )); then
       outdated_rows=()
       while IFS= read -r line; do
         [[ -n $line ]] || continue
@@ -158,9 +169,6 @@ _zpun_collect_outdated() {
         fi
         print -r -- "${manager}"$'\t'"${line}"
       done
-    else
-      incomplete=1
-      _zpun_debug_log "provider $manager exited non-zero"
     fi
   done
 
@@ -510,11 +518,7 @@ _zpun_main() {
       _zpun_ui_present "${outdated[@]}"
     else
       _zpun_input_capture_end
-      if (( now && incomplete )); then
-        _zpun_ui_info "No updates found, but some package managers could not be checked."
-      elif (( now )); then
-        _zpun_ui_info "All packages up to date."
-      fi
+      (( now )) && _zpun_ui_no_updates $incomplete
     fi
   fi
 
@@ -553,7 +557,7 @@ _zpun_preexec_mark() {
 #
 # Pending file format (written atomically by the background subshell):
 #   "ok"          — scan completed, no updates available. A second line,
-#                   "incomplete", if a manager's scan failed; only --now asks.
+#                   "incomplete", if a manager's scan failed.
 #   "err"         — scan failed or was interrupted
 #   <TSV lines>   — scan completed, updates available (manager\tname\tcurrent\tlatest)
 #
@@ -663,7 +667,8 @@ _zpun_precmd_nag() {
 
   case ${content%%$'\n'*} in
     ok)
-      _zpun_ui_info "All packages up to date."
+      [[ $content == *$'\n'incomplete ]]
+      _zpun_ui_no_updates $(( ! $? ))
       ;;
     err)
       _zpun_debug_log "background scan failed or was interrupted"

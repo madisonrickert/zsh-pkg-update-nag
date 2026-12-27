@@ -37,14 +37,19 @@ _zpun_provider_bun() {
 
   (( $+commands[bun] )) || return 0
 
-  local raw rc
-  raw=$(unset FORCE_COLOR; cd ~ && NO_COLOR=1 bun outdated -g --no-progress 2>/dev/null)
+  local raw rows
+  integer rc=0
+  # stderr is kept for the check below. Its lines never look like table rows.
+  raw=$(unset FORCE_COLOR; cd ~ && NO_COLOR=1 bun outdated -g --no-progress 2>&1)
   rc=$?
+  # With no global ever installed, bun exits 1 too: "missing package.json,
+  # nothing outdated" (or "missing lockfile").
+  [[ $raw == *'nothing outdated'* ]] && rc=0
   (( rc == 0 )) || _zpun_debug_log "bun: outdated -g exited ${rc}, using any complete rows"
 
   local line name current target candidate cell REPLY
   local -a cells
-  while IFS= read -r line; do
+  rows=$(while IFS= read -r line; do
     [[ $line == '|'*'|' && $line != '|-'* ]] || continue
     # ${(s:|:)} drops the empty leading/trailing fields; trim each cell.
     cells=( ${${${(s:|:)line}##[[:space:]]#}%%[[:space:]]#} )
@@ -70,7 +75,12 @@ _zpun_provider_bun() {
     done
     [[ -n $target ]] || continue
     print -r -- "${name}"$'\t'"${current}"$'\t'"${target}"
-  done <<< "$raw" | _zpun_filter_by_allowlist bun
+  done <<< "$raw" | _zpun_filter_by_allowlist bun)
+
+  [[ -n $rows ]] && print -r -- "$rows"
+  (( rc == 0 )) && return 0
+  [[ -n $rows ]] && return 3
+  return 1
 }
 
 # _zpun_installed_version_bun <name> — print the version installed right now,

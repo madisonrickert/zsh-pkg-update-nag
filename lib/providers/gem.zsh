@@ -10,7 +10,8 @@ _zpun_provider_gem() {
   (( $+commands[gem] )) || return 0
 
   local raw
-  raw=$(gem outdated 2>/dev/null) || return 0
+  # Offline, gem prints nothing and exits 0, exactly as if all were current.
+  raw=$(gem outdated 2>/dev/null) || return 1
 
   local line name current latest
   while IFS= read -r line; do

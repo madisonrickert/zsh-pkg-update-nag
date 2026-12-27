@@ -61,7 +61,7 @@ _zpun_provider_cargo() {
   if [[ -f $lock_file ]] && zmodload zsh/system 2>/dev/null; then
     if ! ( zsystem flock -t 0 "$lock_file" ) 2>/dev/null; then
       _zpun_debug_log "cargo: package-cache lock held by another process, skipping"
-      return 0
+      return 1
     fi
   fi
 
@@ -88,7 +88,7 @@ _zpun_provider_cargo() {
   fi
 
   local raw
-  raw=$("${list_cmd[@]}" 2>/dev/null) || return 0
+  raw=$("${list_cmd[@]}" 2>/dev/null) || return 1
   [[ -n $raw ]] || return 0
 
   # Output looks like:

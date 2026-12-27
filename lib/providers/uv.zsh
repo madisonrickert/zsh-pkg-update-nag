@@ -15,7 +15,7 @@ _zpun_provider_uv() {
   fi
 
   local raw
-  raw=$(uv tool list --outdated 2>/dev/null) || return 0
+  raw=$(uv tool list --outdated 2>/dev/null) || return 1
   [[ -n $raw ]] || return 0
 
   # One line per tool, followed by its "- executable" lines. The brackets

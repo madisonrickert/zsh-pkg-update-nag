@@ -8,21 +8,25 @@ _zpun_provider_brew() {
   (( $+commands[brew] )) || return 0
 
   local raw parsed name
+  integer failed=0
   if (( $+commands[jq] )); then
-    raw=$(brew outdated --json=v2 2>/dev/null) || return 0
+    raw=$(brew outdated --json=v2 2>/dev/null) || return 1
     parsed=$(print -r -- "$raw" | jq -r '
       (.formulae[]?, .casks[]?) |
       [.name, (.installed_versions[0] // "?"), .current_version] |
       @tsv
-    ' 2>/dev/null) || return 0
+    ' 2>/dev/null) || return 1
     print -r -- "$parsed" | _zpun_filter_by_allowlist brew
   else
     # No jq: degrade to names-only, version fields become "?".
-    raw=$({ brew outdated --quiet --formula 2>/dev/null; brew outdated --quiet --cask 2>/dev/null; })
+    raw=$(brew outdated --quiet --formula 2>/dev/null) || failed=1
+    raw+=$'\n'$(brew outdated --quiet --cask 2>/dev/null) || failed=1
     while IFS= read -r name; do
       [[ -n $name ]] || continue
       print -r -- "${name}"$'\t?\t?'
     done <<< "$raw" | _zpun_filter_by_allowlist brew
+    (( failed )) && return 3
+    return 0
   fi
 }
 

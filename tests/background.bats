@@ -357,6 +357,19 @@ _WAIT_WORKER='
   [[ "$output" == *"All packages up to date"* ]] || return 1
 }
 
+@test "_zpun_precmd_nag does not claim everything is up to date when a scan failed" {
+  run run_plugin_zsh "
+    NO_COLOR=1
+    local pending=\$(_zpun_pending_path)
+    mkdir -p \${pending:h}
+    print -rl -- ok incomplete > \$pending
+    _zpun_precmd_nag
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not be checked"* ]] || return 1
+  [[ "$output" != *"up to date"* ]] || return 1
+}
+
 @test "_zpun_precmd_nag removes itself from precmd_functions for ok sentinel" {
   run run_plugin_zsh "
     local pending=\$(_zpun_pending_path)

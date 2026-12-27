@@ -20,9 +20,15 @@ _zpun_provider_pnpm() {
   (( $+commands[pnpm] && $+commands[jq] )) || return 0
 
   local raw
+  integer rc=0
   raw=$(pnpm outdated --global --format json 2>/dev/null)
-  # Exit non-zero is normal here; ignore status and parse whatever came out.
-  [[ -n $raw ]] || return 0
+  rc=$?
+  # pnpm exits 1 both when something is outdated and when it fails; only a
+  # failure prints nothing on stdout.
+  if [[ -z $raw ]]; then
+    (( rc )) && return 1
+    return 0
+  fi
 
   (( $+functions[_zpun_filter_newer] )) \
     || source "$_ZPUN_PNPM_LIB_DIR/min_age.zsh"

@@ -3,6 +3,7 @@
 #
 #   default — `outdated -g` prints a box table with two outdated globals
 #   empty   — table with no data rows (bun prints nothing for an empty diff)
+#   none    — no global was ever installed: bun says so and exits 1
 #   fail    — exit non-zero with an error message on stderr
 #   capped  — bun's own minimumReleaseAge applied: Latest carries ` *`, one
 #             row capped above Current, one capped BELOW it (bun 1.4.4 quirk)
@@ -27,6 +28,11 @@ case "$1" in
       empty)
         echo "bun outdated v1.4.4 (38afee6c8)"
         exit 0
+        ;;
+      none)
+        echo "bun outdated v1.4.4 (38afee6c8)"
+        echo "error: missing lockfile, nothing outdated" >&2
+        exit 1
         ;;
       fail)
         echo "bun fixture: simulated failure" >&2

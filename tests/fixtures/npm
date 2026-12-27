@@ -2,7 +2,8 @@
 # Fixture: pretends to be `npm`.
 case "$1 $2" in
   "config get")
-    echo "/tmp/npm-prefix"
+    # A prefix whose lib/ exists: without one, npm has no globals to list.
+    echo "/usr"
     exit 0
     ;;
   "view "*)

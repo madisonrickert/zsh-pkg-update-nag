@@ -58,6 +58,18 @@ _zpun_ui_info()  { _zpun_ui_say dim "$*" ; }
 _zpun_ui_ok()    { _zpun_ui_say ok  "$*" ; }
 _zpun_ui_error() { _zpun_ui_say err "$*" >&2 ; }
 
+# _zpun_ui_no_updates <incomplete> — say that a check found nothing. With
+# <incomplete> 1, a manager's scan failed, so "up to date" would be a guess.
+_zpun_ui_no_updates() {
+  emulate -L zsh
+  setopt local_options
+  if (( $1 )); then
+    _zpun_ui_info "No updates found, but some package managers could not be checked."
+  else
+    _zpun_ui_info "All packages up to date."
+  fi
+}
+
 # _zpun_ui_stopped — the run ended early. _ZPUN_INTERRUPTED is 1 for Ctrl-C and
 # 2 when an upgrade's result was lost (see _zpun_run_cmd).
 _zpun_ui_stopped() {
