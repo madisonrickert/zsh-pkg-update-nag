@@ -199,15 +199,18 @@ _zpun_timeout_prefix() {
 # An interactive shell gives each command its own process group, and Ctrl-C
 # goes to that group alone. An upgrader that catches it and exits by itself
 # (Homebrew exits 130, others 0) then looks like any other result from here.
-# The subshell is in the same group, so its trap sees the signal too.
+# The wrapper is in the same group, so its trap sees the signal too.
 #
 # Ctrl-Z stops that group, and zsh moves the rest of this run into a second
-# process that `fg` continues once the command has finished. Two things follow:
+# process that `fg` continues once the command has finished. Three things follow:
 #   - That process never learns the command's status: its $? stays "stopped"
-#     (128 + SIGTSTP). So a subshell that was continued leaves the real status
+#     (128 + SIGTSTP). So a wrapper that was continued leaves the real status
 #     in a file. If that file is missing (disk full, say), nobody knows how the
 #     command ended, not even whether Ctrl-C ended it, so the run stops:
 #     _ZPUN_INTERRUPTED=2.
+#   - Stopped and continued again, that process can be told "stopped" while the
+#     command is already running. So the wrapper also leaves its PID, and
+#     nothing is read or started until it has gone.
 #   - zsh loses track of the stopped command, and `fg` skips it, if a function
 #     on the way here is called as `fn || …`. This function, its callers and
 #     theirs therefore read $? on the next line instead.
@@ -218,19 +221,29 @@ _zpun_run_cmd() {
   (( ${_ZPUN_INTERRUPTED:-0} )) && return 130
   _zpun_ui_info "→ $*"
 
-  integer hit=0 continued=0 rc=0
-  local status_file=$(_zpun_state_dir)/upgrade_status.$$
-  [[ -e $status_file ]] && rm -f "$status_file"
-  (
-    trap 'hit=1' INT
-    trap 'continued=1' CONT
-    "$@"
-    rc=$?
-    (( hit )) && rc=130
-    (( continued )) && { print -r -- $rc > "$status_file" } 2>/dev/null
-    exit $rc
-  )
+  integer rc=0
+  local wrapper=$_ZPUN_DIR/lib/run_cmd.zsh
+  local status_file=$(_zpun_state_dir)/upgrade_status.$$ pid=
+  local pid_file=${status_file:h}/upgrade_pid.$$
+  [[ -e $status_file || -e $pid_file ]] && rm -f "$status_file" "$pid_file"
+  # An interactive zsh 5.9 subshell can spin waiting for a stopped child
+  # after fg. Use a non-interactive shell without startup files. Only the
+  # subshell can see a user's manager function, so that case keeps the bug.
+  if (( $+functions[$1] )); then
+    ( source "$wrapper" "$status_file" "$pid_file" "$@" )
+  else
+    command zsh -df "$wrapper" "$status_file" "$pid_file" "$@"
+  fi
   rc=$?
+  if [[ -e $pid_file ]]; then
+    pid=$(<"$pid_file")
+    rm -f "$pid_file"
+    # A builtin wait, so that Ctrl-Z here has no child to stop.
+    zmodload zsh/zselect 2>/dev/null
+    while [[ $pid == <1-> ]] && kill -0 $pid 2>/dev/null; do
+      if (( $+builtins[zselect] )); then zselect -t 10; else sleep 0.1; fi
+    done
+  fi
   if [[ -e $status_file ]]; then
     rc=$(<"$status_file")
     rm -f "$status_file"

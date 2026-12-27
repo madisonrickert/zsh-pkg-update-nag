@@ -178,6 +178,28 @@ teardown() { teardown_env ; }
   [[ "$output" != *"update brew gh"* ]] || return 1
 }
 
+@test "external upgrades preserve literal package and version arguments" {
+  _stub gem <<'EOF_GEM'
+#!/bin/sh
+printf '<%s>\n' "$@"
+EOF_GEM
+  local pkg="-two words 'quoted'" version='1 "beta" $(echo evaluated)'
+  PATH="$TMP_DIR/bin:$PATH" run run_plugin_zsh \
+    "_zpun_run_upgrade gem $(printf '%q %q' "$pkg" "$version")"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'<install>\n'"<$pkg>"$'\n<-v>\n'"<$version>" ]] || return 1
+}
+
+@test "a manager function takes precedence over PATH and retains shell state" {
+  run run_plugin_zsh '
+    secret="shell only"
+    brew() { print -r -- "FUNCTION:$secret:$1:$2"; return 7 }
+    _zpun_run_upgrade brew gh
+  '
+  [ "$status" -eq 7 ]
+  [[ "$output" == *"FUNCTION:shell only:upgrade:gh"* ]] || return 1
+}
+
 @test "_zpun_run_upgrade builds correct pinned command per manager" {
   run run_plugin_zsh "
     _zpun_run_upgrade brew pnpm

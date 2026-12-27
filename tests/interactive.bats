@@ -208,6 +208,23 @@ _assert_stopped() {
   _assert_stopped
 }
 
+@test "Ctrl-C overrides an upgrader's exit 7 with 130 and blocks the next command" {
+  _brew_on_int 'exit 7'
+  run run_plugin_tty "$_REAL"'
+_ZPUN_INTERRUPTED=0
+upgrade() {
+  _zpun_run_upgrade brew gh
+  print -r -- "RESULT:$?:$_ZPUN_INTERRUPTED"
+  _zpun_run_upgrade brew foo
+}' \
+    'P1> ' $'upgrade\n' \
+    'START:gh' $'\003' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RESULT:130:1"* ]] || return 1
+  [[ "$output" != *"START:foo"* ]] || return 1
+}
+
 @test "Ctrl-C, upgrader catches it and exits 130: the run stops" {
   _brew_on_int 'exit 130'
   run run_plugin_tty "$_REAL" \
@@ -311,6 +328,62 @@ _assert_carried_on() {
   [[ "$output" == *"END:gh"*"START:foo"*"END:foo"*"Done."* ]] || return 1
 }
 
+@test "Ctrl-Z then fg after repeated SIGSTOPs returns the real status without spinning" {
+  _stub brew <<'EOF_BREW'
+#!/bin/bash
+echo "$$ $PPID:started"
+sleep 0.5
+echo "END:$2"
+exit 3
+EOF_BREW
+  cat > "$TMP_DIR/.zshrc" <<'EOF_RC'
+unsetopt zle promptcr promptsp
+PS1='READY> '
+zmodload zsh/parameter
+precmd() { print -r -- "$jobstates" }
+source "$ZPUN_PLUGIN_ROOT/zsh-pkg-update-nag.plugin.zsh"
+mkdir -p "$(_zpun_state_dir)"
+upgrade() {
+  _zpun_run_upgrade brew gh
+  print -r -- "RESULT:$?"
+}
+EOF_RC
+  run env -i HOME="$TMP_DIR" ZDOTDIR="$TMP_DIR" PATH="$TMP_DIR/bin:$PATH" \
+    ZPUN_PLUGIN_ROOT="$ZPUN_PLUGIN_ROOT" ZSH_PKG_UPDATE_NAG_NO_AUTORUN=1 \
+    python3 -B "$BATS_TEST_DIRNAME/stop_race.py"
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"END:gh"*"RESULT:3"* ]] || return 1
+}
+
+# After a second Ctrl-Z and fg, zsh can report "stopped" for an upgrade that is
+# running again. It did so in about 1 run in 15, so this `zsh` forces it: it
+# leaves the wrapper running, continued, and returns the stopped status.
+@test "an upgrade reported as stopped while it still runs is waited for" {
+  _stub brew <<'EOF_BREW'
+#!/bin/bash
+sleep 1
+echo "END:$2"
+exit 3
+EOF_BREW
+  _stub zsh <<EOF_ZSH
+#!/bin/bash
+"$(command -v zsh)" "\$@" &
+sleep 0.3
+kill -CONT \$!
+exit $(( 128 + $(kill -l TSTP) ))
+EOF_ZSH
+  run run_plugin_zsh "
+    path=( $TMP_DIR/bin \$path )
+    mkdir -p \$(_zpun_state_dir)
+    typeset -g _ZPUN_INTERRUPTED=0
+    _zpun_run_upgrade brew gh
+    print -r -- \"RESULT:\$?:\$_ZPUN_INTERRUPTED\"
+    print -rl -- \$(_zpun_state_dir)/upgrade_*(N)"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'END:gh\nRESULT:3:0' ]] || return 1
+}
+
 @test "Ctrl-Z then fg: the upgrade finishes and the next one follows" {
   _brew_slow
   run run_plugin_tty "$_REAL" \
@@ -408,6 +481,21 @@ _zpun_collect_outdated() { print -r -- \$'bun\tfoo\t1.0.0\t2.0.0-beta.2' }" \
   [ "$status" -eq 0 ]
   [[ "$output" == *"END:foo@2.0.0-beta.2"*"START:foo@^2.0.0-beta.2"*"Done."* ]] || return 1
   [[ "$output" != *"failed"* ]] || return 1
+}
+
+@test "tty: external upgrades keep all three terminals, PATH and exports without reading .zshenv" {
+  _stub brew <<'EOF_BREW'
+#!/bin/sh
+[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ "$PATH" = "$EXPECTED_PATH" ] || exit 1
+echo "ENV:$TOKEN"
+EOF_BREW
+  run run_plugin_tty "$_REAL"'
+export EXPECTED_PATH=$PATH TOKEN="from caller"
+print -r -- "export TOKEN=changed" > "$ZDOTDIR/.zshenv"' \
+    'P1> ' $'_zpun_run_upgrade brew gh\n' \
+    'P2> '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ENV:from caller"* ]] || return 1
 }
 
 @test "an upgrader's own question is answered from the terminal" {
