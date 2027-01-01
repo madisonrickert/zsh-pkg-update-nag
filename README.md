@@ -32,7 +32,7 @@ Your answer can come long after the scan. So right before installing an npm, pnp
 
 Scans run in the background and often finish after your first prompt. When that happens you get the same list as a notice instead, and `zsh-pkg-update-nag --now` brings up the prompt. If you run `--now` while that scan is still going, it waits for the results and then prompts; Ctrl-C stops the wait, not the scan.
 
-Supports **Homebrew** (formulae and casks), **npm (global)**, **pnpm (global)**, **bun (global)**, **uv tools**, **RubyGems**, and **cargo** (via [`cargo-update`](https://crates.io/crates/cargo-update)). Each manager is independently configurable as `all`, `off`, or an explicit allowlist.
+Supports **Homebrew** (formulae and casks), **npm (global)**, **pnpm (global)**, **bun (global)**, **uv tools**, **RubyGems**, and **cargo** (via [`cargo-update`](https://crates.io/crates/cargo-update)), **mise**, and **go** (binaries under `$GOBIN` via `go version -m` + `go install`). Each manager is independently configurable as `all`, `off`, or an explicit allowlist.
 
 ### Why?
 
@@ -136,6 +136,8 @@ zsh_pkg_update_nag_bun=all
 zsh_pkg_update_nag_uv=all
 zsh_pkg_update_nag_gem=off
 zsh_pkg_update_nag_cargo=all
+zsh_pkg_update_nag_mise=all
+zsh_pkg_update_nag_go=all
 
 # Example: watch only two npm globals.
 # zsh_pkg_update_nag_npm=(typescript prettier)
@@ -300,6 +302,8 @@ If your package manager has minimum-release-age built in, use **that** for those
 | uv | [`--exclude-newer DATE`](https://docs.astral.sh/uv/reference/cli/#uv-pip-install--exclude-newer) (per-invocation) | This plugin's setting is easier for ongoing use |
 | gem | None | Use this plugin's setting |
 | cargo | [`--cooldown <duration>`](https://github.com/nabijaczleweli/cargo-update/blob/master/man/cargo-install-update.md) on `cargo install-update` (cargo-update ≥ 20.0.0) | This plugin forwards the configured threshold to `--cooldown` automatically. Nothing extra to set up. |
+| mise | [`minimum_release_age`](https://mise.jdx.dev/security.html#minimum-release-age) in `mise.toml` / global config (and `--minimum-release-age` on CLI) | Prefer mise's config for install-time protection. When `zsh_pkg_update_nag_min_age[_mise]` is set, this plugin also forwards it to `mise outdated` / `mise upgrade --minimum-release-age Nd` (same idea as cargo `--cooldown`). |
+| go | None | No publish-date lookup; plugin min-age is a no-op for go. Prefer pinning versions or external policy. |
 
 When npm/pnpm/bun/uv/gem lack a native minimum-age setting (or you can't change their config), this plugin resolves to the newest allowed version rather than hiding the package entirely.
 

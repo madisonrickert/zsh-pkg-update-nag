@@ -348,6 +348,35 @@ _zpun_run_upgrade() {
         cmd=(cargo install-update "$pkg")
       fi
       ;;
+    mise)
+      # Stay within the requested version range (no --bump). Pinning to an
+      # exact version is possible via mise use, but the nag surfaces the
+      # "latest matching request" and upgrades in place.
+      # Forward plugin min-age to mise's native --minimum-release-age (same
+      # idea as cargo --cooldown). Prefer minimum_release_age in mise.toml
+      # for install-time protection; this only covers the nag upgrade path.
+      local mise_threshold
+      if (( ${+zsh_pkg_update_nag_min_age_mise} )); then
+        mise_threshold=${zsh_pkg_update_nag_min_age_mise:-0}
+      else
+        mise_threshold=${zsh_pkg_update_nag_min_age:-0}
+      fi
+      if (( mise_threshold > 0 )); then
+        cmd=(mise upgrade "$pkg" --minimum-release-age "${mise_threshold}d")
+      else
+        cmd=(mise upgrade "$pkg")
+      fi
+      ;;
+    go)
+      local import_path
+      # Provider helpers are available when this runs from the interactive path
+      # (providers already sourced by collect). Re-source if called standalone.
+      (( $+functions[_zpun_go_import_path] )) || source "$_ZPUN_DIR/lib/providers/go.zsh"
+      import_path=$(_zpun_go_import_path "$pkg") || {
+        _zpun_ui_error "go: cannot resolve import path for $pkg"; return 1
+      }
+      cmd=(go install "${import_path}@${version:-latest}")
+      ;;
     *)    _zpun_ui_error "unknown manager: $manager"; return 2 ;;
   esac
 

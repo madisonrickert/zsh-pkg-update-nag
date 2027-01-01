@@ -11,6 +11,8 @@ typeset -gA _ZPUN_MANAGER_LABELS=(
   uv   "uv tools"
   gem  "RubyGems"
   cargo "cargo (Rust)"
+  mise  "mise"
+  go    "go ($GOBIN)"
 )
 
 local -a _ZPUN_MANAGERS=(${(k)_ZPUN_MANAGER_LABELS})
