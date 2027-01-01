@@ -51,7 +51,7 @@ _zpun_min_age_active() {
   setopt local_options
 
   local m override_var t
-  for m in brew npm pnpm bun uv gem cargo; do
+  for m in ${_ZPUN_MANAGERS[@]}; do
     override_var="zsh_pkg_update_nag_min_age_${m}"
     # ${(P)+name}: "is the variable NAMED by override_var set" (indirect).
     # shuck: disable=C006
@@ -105,13 +105,13 @@ _zpun_collect_outdated() {
   if _zpun_min_age_active; then
     source "$_ZPUN_DIR/lib/min_age.zsh"
     _have_min_age=1
-    for manager in brew npm pnpm bun uv gem cargo; do
+    for manager in ${_ZPUN_MANAGERS[@]}; do
       _zpun_manager_enabled "$manager" || continue
       source "$_ZPUN_DIR/lib/providers/${manager}.zsh"
     done
   fi
 
-  for manager in brew npm pnpm bun uv gem cargo; do
+  for manager in ${_ZPUN_MANAGERS[@]}; do
     _zpun_manager_enabled "$manager" || continue
     provider_fn="_zpun_provider_${manager}"
 
