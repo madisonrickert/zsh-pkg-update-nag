@@ -13,7 +13,7 @@ typeset -gA _ZPUN_MANAGER_LABELS=(
   cargo "cargo (Rust)"
 )
 
-local -a _ZPUN_MANAGERS=(${(k)_ZPUN_MANAGER_LABELS})
+typeset -gar _ZPUN_MANAGERS=(${(k)_ZPUN_MANAGER_LABELS})
 
 _zpun_ui_color_enabled() {
   emulate -L zsh
