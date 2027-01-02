@@ -1,5 +1,7 @@
 # Terminal UI: color-aware printers, summary formatter, and tiered prompt loop.
 
+typeset -gr _ZPUN_VERSION="0.7.0"
+
 # Human-friendly labels for each supported manager.
 typeset -gA _ZPUN_MANAGER_LABELS=(
   brew "Homebrew"
@@ -10,6 +12,8 @@ typeset -gA _ZPUN_MANAGER_LABELS=(
   gem  "RubyGems"
   cargo "cargo (Rust)"
 )
+
+typeset -gar _ZPUN_MANAGERS=(${(k)_ZPUN_MANAGER_LABELS})
 
 _zpun_ui_color_enabled() {
   emulate -L zsh
@@ -672,7 +676,7 @@ _zpun_ui_print_env() {
   fi
 
   print -r -- "zsh-pkg-update-nag"
-  print -r -- "  version:       $(_zpun_version 2>/dev/null || print 0.7.0)"
+  print -r -- "  version:       $(_zpun_version 2>/dev/null || print $_ZPUN_VERSION)"
   print -r -- "  plugin dir:    $_ZPUN_DIR"
   print -r -- "  state dir:     $(_zpun_state_dir)"
   print -r -- "  interval:      ${zsh_pkg_update_nag_interval_hours}h"
@@ -698,7 +702,7 @@ _zpun_ui_print_env() {
   print -r -- "  stamp:         $stamp_status"
   print -r -- "  managers:"
   local m mode allow available age_label age_threshold ask_label
-  for m in brew npm pnpm bun uv gem cargo; do
+  for m in ${_ZPUN_MANAGERS[@]}; do
     mode="off"
     if _zpun_manager_enabled "$m"; then
       allow=$(_zpun_manager_allowlist "$m" | tr '\n' ' ')
@@ -722,4 +726,4 @@ _zpun_ui_print_env() {
   done
 }
 
-_zpun_version() { print -r -- "0.7.0" }
+_zpun_version() { print -r -- "$_ZPUN_VERSION" }
